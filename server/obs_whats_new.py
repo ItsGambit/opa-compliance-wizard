@@ -9,16 +9,17 @@ Nothing is fetched from the network. The file's entry format is:
     - **Security and privacy.** ...
 
 `whats_new` returns the entries after `from_version` up to and including `to_version`, as plain text (no Markdown),
-each line cut short, grouped into the five groups the card shows. Standard library only; Python 3.9 compatible.
+each line cut short, grouped into the six groups the card shows. Standard library only; Python 3.9 compatible.
 """
 import re
 
-ENTRY_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+) — \*\*(.+?)\*\*\s*$")
+# "5.58.1 — **Headline.**", or with a date or "unreleased" between (entries from 5.65.0 on): "5.72.0 — 2026-12-18 — **Headline.**"
+ENTRY_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+) — (?:(?:\d{4}-\d{2}-\d{2}|unreleased) — )?\*\*(.+?)\*\*\s*$")
 BULLET_RE = re.compile(r"^- \*\*([A-Za-z][^*]*?)\.\*\*\s*(.*)$")
 MAX_LINE = 300
 MAX_ENTRIES = 12
 
-GROUPS = (("added", "added"), ("changed", "changed"), ("fixed", "fixed"),
+GROUPS = (("added", "added"), ("changed", "changed"), ("fixed", "fixed"), ("removed", "removed"),
           ("security", "security_and_privacy"), ("known", "known_limitations"))
 
 
@@ -41,6 +42,8 @@ def _group_of(label):
         return "added"
     if low.startswith("fixed"):
         return "fixed"
+    if low.startswith("removed"):
+        return "removed"
     if low.startswith("security"):
         return "security_and_privacy"
     if low.startswith("known limit"):

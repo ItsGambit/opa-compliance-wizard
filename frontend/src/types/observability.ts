@@ -188,6 +188,7 @@ export interface WhatsNewSections {
   added?: string[]
   changed?: string[]
   fixed?: string[]
+  removed?: string[]
   security_and_privacy?: string[]
   known_limitations?: string[]
 }
@@ -371,6 +372,7 @@ export const LOG_ERROR_KINDS = [
 ] as const
 
 export const LOG_EVENTS = [
+  "alerts.attempt_failed",
   "alerts.critical_dropped",
   "alerts.delivery_failed",
   "alerts.expired",
@@ -400,6 +402,7 @@ export const LOG_EVENTS = [
   "backup.rows_failed",
   "backup.stalled",
   "cli.command",
+  "clock.stepped_back",
   "config.changed",
   "evidence.built",
   "gate.request",
@@ -453,6 +456,7 @@ export const LOG_EVENTS = [
 ] as const
 
 export const ACTIVITY_EVENTS = [
+  "alerts.attempt_failed",
   "alerts.critical_dropped",
   "alerts.delivery_failed",
   "alerts.expired",
@@ -475,6 +479,7 @@ export const ACTIVITY_EVENTS = [
   "backup.prune_failed",
   "backup.rows_failed",
   "backup.stalled",
+  "clock.stepped_back",
   "config.changed",
   "evidence.built",
   "heatmap.rollup_finished",

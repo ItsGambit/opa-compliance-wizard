@@ -63,7 +63,7 @@ _HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:home|Users)/[^/\s\"'<>:,;)]+")
 
 
 class Redactor:
-    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=(), tenant_values=(), path_roots=(), keep_env_names=False):
+    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=(), tenant_values=(), path_roots=(), keep_env_names=False, whole_word_tenants=False):
         # 5.58.2: [(absolute directory, label)], longest first: "/opt/app/server/x.py" becomes "<install>/server/x.py".
         self.path_roots = sorted({(os.path.normpath(p).rstrip("/"), l) for p, l in path_roots
                                   if isinstance(p, str) and os.path.isabs(p) and len(os.path.normpath(p)) > 1}, key=lambda t: -len(t[0]))
@@ -73,6 +73,9 @@ class Redactor:
         self.secret_values = sorted({v for v in secret_values if isinstance(v, str) and len(v) >= 6}, key=len, reverse=True)
         self.env_names = sorted({n for n in env_names if isinstance(n, str) and len(n) >= 3}, key=len, reverse=True)
         self.tenant_values = sorted({v for v in tenant_values if isinstance(v, str) and len(v) >= 3}, key=len, reverse=True)
+        self.whole_word_tenants = bool(whole_word_tenants)    # 5.72.0: tenant values match as whole words (a short name inside an ordinary word stays readable)
+        self._tenant_pattern = (re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(v) for v in self.tenant_values) + r")(?![A-Za-z0-9])")
+                                if self.whole_word_tenants and self.tenant_values else None)
         self.counts = {}
 
     def _h(self, value):
@@ -94,13 +97,18 @@ class Redactor:
             if value in text:
                 self._count("secrets", text.count(value))
                 text = text.replace(value, "[REDACTED:secret]")
-        for value in self.tenant_values:
-            if value in text:
-                self._count("tenant", text.count(value))
-                text = text.replace(value, "[REDACTED:tenant]")
-        for root, label in self.path_roots:
+        markers = []
+        for root, label in self.path_roots:     # a configured folder goes whole, before tenant words: a tenant word inside its name must not leave the rest of the name behind
             pat = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(root) + r"(?![A-Za-z0-9_-])")
-            text = self._sub(pat, lambda m, label=label: label, text, "paths")
+            text = self._sub(pat, lambda m, label=label: "\x00%d\x00" % (markers.append(label) or len(markers) - 1), text, "paths")
+        if self.whole_word_tenants:
+            if self._tenant_pattern:
+                text = self._sub(self._tenant_pattern, lambda m: "[REDACTED:tenant]", text, "tenant")
+        else:
+            for value in self.tenant_values:
+                if value in text:
+                    self._count("tenant", text.count(value))
+                    text = text.replace(value, "[REDACTED:tenant]")
         text = self._sub(_HOME_PATH, lambda m: "<home>", text, "paths")
         text = self._sub(_HEADER, lambda m: m.group(1) + "[REDACTED:header]", text, "headers")
         text = self._sub(_HEADER_INLINE, lambda m: m.group(1) + m.group(2) + "[REDACTED:header]", text, "headers")
@@ -132,7 +140,10 @@ class Redactor:
                 self._count("hosts")
                 return f"host-{self._h(m.group(0).lower())}"
             text = _HOST.sub(host, text)
-        return _LONG_RUN.sub(self._long_run, text)
+        text = _LONG_RUN.sub(self._long_run, text)
+        if markers:         # the folder markers go in last: no word list or pattern above can cut into a marker such as "<backup-folder>"
+            text = re.sub("\x00(\\d+)\x00", lambda m: markers[int(m.group(1))], text)
+        return text
 
     @staticmethod
     def _named_secret(m):

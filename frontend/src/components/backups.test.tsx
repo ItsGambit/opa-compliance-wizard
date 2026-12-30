@@ -349,3 +349,28 @@ describe('R4 design fixes', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Turn off the Backup made notice for Webhook' })))
   })
 })
+
+describe('P4 (A2): pauses that came from a lost file never read as a first visit', () => {
+  it('the key file that was there is gone: the red note shows, and the first-visit text does not', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({
+      keys: [], ok: false, reason: 'missing',
+      blocked: { reason: 'key_file', hint: 'Backups are paused: the backup key file that was there is gone.' },
+      paused: { reading: 'The backup key file that was there is gone. Backups are paused.', todo: 'On the server, run:\nsudo ocw-updater backup-key list', command: null },
+    }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText(/The backup key file that was there is gone/)).toBeTruthy()
+    expect(screen.queryByText(/No backup key yet/)).toBeNull()
+  })
+
+  it('the settings file was lost: the page does not say that no backup has been made', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({
+      blocked: { reason: 'state', hint: 'Backups are paused: the settings file was lost.' },
+      paused: { reading: 'The backup settings file is damaged. It was kept as backup-app-state.json.bad-1.', todo: 'Check the kept file, run the check for each key again in Settings > Backups, then turn the schedule on.', command: null },
+    }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getAllByRole('status').some(n => /No backup has been made yet/.test(n.textContent ?? ''))).toBe(false)
+    expect(screen.getAllByRole('status').some(n => n.textContent === 'Backups are paused.')).toBe(true)
+  })
+})

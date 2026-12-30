@@ -3,6 +3,12 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## Unreleased (for the 5.72.0 release)
+
+### Changed
+
+- The security page's table of where credentials are stored now says that server backups hold the OPA key secret and Okta token too, encrypted, and that anyone with a backup key can read them.
+
 ## 0.11.0 (2026-12-17)
 
 ### Changed

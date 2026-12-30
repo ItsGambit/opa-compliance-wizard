@@ -48,7 +48,7 @@ class RestoreEnv(tb.Env):
         c = sqlite3.connect(self.db)
         c.execute("delete from schema_migrations")
         c.execute("insert into schema_migrations values (?)", (rp.schema_max(),))
-        c.execute("create table chain_heads (environment_id text, head_hash text)")
+        c.execute("delete from chain_heads")
         c.executemany("insert into chain_heads values (?, ?)", sorted(HEADS.items()))
         c.commit()
         c.close()

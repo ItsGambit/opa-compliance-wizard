@@ -170,6 +170,20 @@ def never_write_the_real_audit_log(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_log_scrub_state_between_tests():
+    """The structured log's scrub keeps process-wide sets that only ever grow in production: tenant values (an environment's team or host
+    names the engine saw) and secret values (read from or written to the keyring). A test that registers one (a team name like "older")
+    would then change what a later test's log line looks like, in whatever order the suite runs: a path root's marker was cut by a tenant
+    word in another test's name (found by the random-order job, seed 894112512; leaked by test_review_batch4_engine). Each test starts empty."""
+    from server import ocwlog
+    with ocwlog._TENANT_LOCK:
+        ocwlog._TENANT_VALUES.clear()
+    with engine._KNOWN_SECRET_LOCK:
+        engine.KNOWN_SECRET_VALUES.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def reset_serve_module_state(monkeypatch):
     """server/serve.py keeps several module-level mutable dicts
     (_sessions, _access_jobs, _sync_jobs) with zero built-in per-test

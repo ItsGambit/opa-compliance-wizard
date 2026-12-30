@@ -88,7 +88,7 @@ def test_m3_a_deferred_start_is_a_skip_not_a_failure_and_a_real_failure_has_reas
         shutil.disk_usage = real
     assert res["reason"] == "no_space"
     r = rows(env)
-    assert r["result"]["state"] == "warning" and "backup keep N" in r["result"]["what_to_do"] and r["result"]["what_to_do"] == env.b.view()["last_run_info"]["todo"]      # 5.72.0: the failed row is the result row
+    assert r["result"]["state"] == "warning" and "backup keep <N>" in r["result"]["what_to_do"] and r["result"]["what_to_do"] == env.b.view()["last_run_info"]["todo"]      # 5.72.0: the failed row is the result row
 
 
 def test_m4_each_kind_of_change_has_its_own_row_with_the_key_file_version_and_no_seconds(env):
@@ -104,7 +104,7 @@ def test_m4_each_kind_of_change_has_its_own_row_with_the_key_file_version_and_no
     assert kinds == ["added", "folder"]
     added = next(v for k, v in r.items() if k.startswith("changed.added"))
     folder = next(v for k, v in r.items() if k.startswith("changed.folder"))
-    assert added["reading"].startswith("Backup key added on the server by an administrator on the server on ") and "key file version" in added["reading"] and "..." in added["reading"]
+    assert added["reading"].startswith("Backup key added on the server by an administrator on ") and "key file version" in added["reading"] and "..." in added["reading"]
     assert folder["reading"].startswith("Backup folder changed on the server by ") and "elsewhere" not in folder["reading"]       # 5.72.0 (F-M2): the folder name is never in a row
     assert all(":" in v["reading"] and "UTC" in v["reading"] and not any(c.isdigit() and False for c in v["reading"]) for v in (added, folder))
     import re

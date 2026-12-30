@@ -271,6 +271,7 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
   (`sudo bash get-ocw.sh --refresh-updater --version 5.72.0`), because the backup key commands live in the updater.
 - **No database change.** Rolling back to 5.71.x works the same way as before: the root-owned backup key file, the backup folder and the backups stay where they are, unused, and the
   older version starts as it did. Upgrading again picks them up. A backup made by 5.72.0 is a plain file in the backup folder; the older version ignores it.
+- **Setting up backups the first time:** follow "Set up encrypted backups (first run)" in [Backups and restore](hosting.md#backups-and-restore): add a key, restart the service when the command says so, check the key, pick a time, turn the schedule on.
 - Backups are tested on x86_64 Linux servers only.
 
 ### After upgrading to 5.71.0 or newer
@@ -518,6 +519,13 @@ the older updater: if that run fails, the command answers "unrecognized argument
 ### Roll back, or restore data
 
 **Backups and a rollback to 5.71.0 or older (5.72.0).** The backup folder's write grant (`60-ocw-backup-destination.conf` beside the service unit) stays in place while the older version runs. It is a write grant to a folder the application account already owns, so it costs nothing, and the older unit starts normally with it. An uninstall run from the older version does not know the file and leaves it, and its folder, behind: delete `/etc/systemd/system/opa-compliance-wizard.service.d/60-ocw-backup-destination.conf` and the empty `.service.d` folder after it.
+
+**After a rollback from 5.72.0 to 5.71.x, check the updater.** Symptom: upgrades never start after the rollback. 5.71.0 has no Updater watcher row, so nothing alerts. Check: `systemctl is-active ocw-upgrade.path`. If it is not `active`, run `sudo systemctl reset-failed ocw-upgrade.path ocw-upgrade.service && sudo systemctl start ocw-upgrade.path`, then check again. A rollback run by the 5.72.0 updater recovers by itself; this step is for one run by a 5.71.0 updater.
+
+**Alerts after a rollback to 5.71.x.** 5.71.x has no backup checks, so:
+- No backups are made, and nothing alerts about it. The **Backup made** notices stopping is the signal; a monitor that uses `/healthz?strict=1` stays green because 5.71.x ignores `strict=1`. If you want an alarm, set one on your alert channel for "no Backup made for 36 hours".
+- Backup alerts that were open send a `[Resolved]` message within 10 minutes. It is not a fix: 5.71.x does not check backups.
+- The backup alert settings (for example a Backup made notice you turned off) return to their defaults after a rollback and a later upgrade. Check Settings > Alerting.
 
 #### Rollback is code only; restoring data is a separate, typed decision
 

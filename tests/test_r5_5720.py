@@ -236,7 +236,7 @@ def test_item1_a_folder_above_the_destination_that_the_account_can_change_is_ref
     monkeypatch.setattr(bk, "DENY_SUBTREES", bk.FORBIDDEN_DESTINATIONS)            # the test folders sit under /tmp or /home on the build boxes
     with pytest.raises(bk.BackupKeyError) as e:                                     # the parents are the test user's: the same as "owned by the application account"
         bk.validate_destination(str(dest), uid, None, [])
-    assert e.value.kind == "dest_parent" and str(tmp_path) in e.value.message or "above the backup folder" in e.value.message
+    assert e.value.kind == "dest_parent_writable" and str(tmp_path) in e.value.message or "above the backup folder" in e.value.message
     monkeypatch.setattr(bk, "_LSTAT", _root_owned_parents())
     assert bk.validate_destination(str(dest), uid, None, []) == str(dest)           # parents root's and not writable by others: accepted
     def group_writable(path):
@@ -249,7 +249,7 @@ def test_item1_a_folder_above_the_destination_that_the_account_can_change_is_ref
     monkeypatch.setattr(bk, "_LSTAT", group_writable)
     with pytest.raises(bk.BackupKeyError) as e2:
         bk.validate_destination(str(dest), uid, None, [])
-    assert e2.value.kind == "dest_parent" and str(tmp_path) in e2.value.message
+    assert e2.value.kind == "dest_parent_writable" and str(tmp_path) in e2.value.message
 
 
 def test_item1_the_drop_in_holds_exactly_one_directive_and_a_hand_edit_is_overwritten(tmp_path):
@@ -344,7 +344,7 @@ def test_item1_a_folder_the_upgrade_refused_pauses_backups_with_a_named_reason_a
     res = env.b.run_backup("manual")
     assert res["ok"] is False and res["reason"] == "destination_grant_refused"
     rows = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}
-    assert rows["destination.grant"]["state"] == "critical" and "refused at the last upgrade" in rows["destination.grant"]["reading"]
+    assert rows["destination.grant"]["state"] == "critical" and "The last upgrade refused the backup folder" in rows["destination.grant"]["reading"] and "/srv" not in rows["destination.grant"]["reading"]
 
 
 def test_item1_the_marker_is_read_only_when_it_is_roots_and_plain(env, monkeypatch):

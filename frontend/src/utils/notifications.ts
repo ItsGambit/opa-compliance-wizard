@@ -119,15 +119,43 @@ export function groupByDay(items: readonly NotificationItem[], now: Date = new D
   return groups
 }
 
+/** When this browser first saw each server message. A message with no error entry behind it has no time of its own, so its time is the first poll that
+ * showed it, held here: the same on every later poll, and "Mark all as read" holds until the message changes. */
+const firstSeen = new Map<string, string>()
+
+/** A command inside prose breaks at its own hyphens in a narrow drawer, so the bell names the place that shows it with a Copy button. */
+export function withoutCommands(text: string): string {
+  return text.replace(/sudo [A-Za-z0-9 <>_.\-]+?(?=,| then\b|\.(?:\s|$)|\)|$)/g, 'the command in Settings > Backups')
+}
+
+/** The bell's line starts with a capital: the reason after the stripped lead-in is a lower-case clause. */
+function sentenceCase(t: string): string {
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t
+}
+
 /** 5.58.2: the server's own trouble as bell items: a resource condition (critical) or too many unexpected errors in an hour (warning).
- * Taken from GET /api/server_health, so it works while the archive cannot be read. The id changes with the message, so a new problem is unread. */
+ * Taken from GET /api/server_health, so it works while the archive cannot be read. The id changes with the message, so a new problem is unread.
+ * 5.72.0: a failed backup (`notices`, kind backup_failed) has its own title, the time the backup failed (so the item stays read until the next good
+ * backup) and an action that opens Settings > Backups. */
 export function serverHealthNotifications(health: ServerHealth | undefined | null): NotificationItem[] {
   if (!health || health.severity === 'ok') return []
-  const at = health.errors.entries[0]?.last_at ?? new Date().toISOString()
+  const errorAt = health.errors.entries[0]?.last_at
   const reference = health.errors.entries.find(e => e.reference)?.reference ?? undefined   // the newest error that has one: the bell links to the Logs by it
-  return health.messages.map((m, i) => ({
-    id: `server_error:${health.severity}:${i}:${m}`, kind: 'server_error' as const, tone: health.severity === 'critical' ? 'bad' as const : 'neutral' as const,
-    at, title: health.severity === 'critical' ? 'The server needs attention now' : 'The server is hitting unexpected errors', detail: m,
-    actionLabel: 'See the server health', href: '#/health' as const, reference,
-  }))
+  return health.messages.map((m, i) => {
+    const notice = health.notices?.find(n => n.text === m)
+    if (notice?.kind === 'backup_failed') {
+      const at = notice.since && !Number.isNaN(Date.parse(notice.since)) ? notice.since : (firstSeen.get(m) ?? (firstSeen.set(m, new Date().toISOString()), firstSeen.get(m)!))
+      return {
+        id: `server_error:backup_failed:${at}`, kind: 'server_error' as const, tone: 'neutral' as const,
+        at, title: 'The last backup failed', detail: sentenceCase(withoutCommands(m).replace(/^The last backup failed:\s*/, '')),
+        actionLabel: 'Open Settings > Backups', href: '#/settings/backups' as const,
+      }
+    }
+    if (!firstSeen.has(m)) firstSeen.set(m, new Date().toISOString())
+    return {
+      id: `server_error:${health.severity}:${i}:${m}`, kind: 'server_error' as const, tone: health.severity === 'critical' ? 'bad' as const : 'neutral' as const,
+      at: errorAt ?? firstSeen.get(m)!, title: health.severity === 'critical' ? 'The server needs attention now' : 'The server is hitting unexpected errors', detail: m,
+      actionLabel: 'See the server health', href: '#/health' as const, reference,
+    }
+  })
 }

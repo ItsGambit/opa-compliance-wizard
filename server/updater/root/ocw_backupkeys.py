@@ -331,6 +331,7 @@ class Store(object):
                                  "first, or add `--stop-backups` to turn backups off.", "last_checked_key")
         new = json.loads(json.dumps(cur))
         new["keys"] = [k for k in cur["keys"] if k["fingerprint"] != fp]
+        new.pop("stop_backups", None)          # P4 C1: a marker from an earlier remove is never carried into this one; only this call can set it
         details = {"fingerprint": fp}
         if stop_backups:
             new["stop_backups"] = {"serial": cur["serial"] + 1, "at": _now_iso(self._now()), "by": actor["actor"]}
@@ -444,7 +445,7 @@ def validate_destination(path, app_uid, data_dir=None, ocw_folders=(), strict=Tr
         if strict and i < len(parts) - 1 and (st.st_uid == app_uid or st.st_mode & 0o022):
             # the account that is given write access to the folder must not be able to rename it away and put a link in its place
             raise BackupKeyError("%s is a folder above the backup folder and the application account can change it. Use a folder whose parents belong "
-                                 "to root and cannot be written by the application account." % cur, "dest_parent")
+                                 "to root and cannot be written by the application account." % cur, "dest_parent_writable")
     st = _lstat(path)
     if st.st_uid != app_uid:
         raise BackupKeyError("The backup folder must be owned by the application account (uid %d) and writable by it." % app_uid, "dest_owner")
@@ -561,7 +562,7 @@ def reconcile_grant(systemd_dir, unit, destination, app_uid, ocw_folders, valida
 REFUSED_MARKER = "backup-grant-refused.json"
 # The codes the application knows words for (server/backup_alerts.GRANT_REASON_WORDS); any other code is written as "unknown".
 REFUSAL_CODES = ("dest_owner", "dest_symlink", "dest_parent_writable", "dest_forbidden", "dest_missing", "dest_not_dir", "dest_relative", "dest_not_normal",
-                 "dest_writable", "dest_not_writable", "dest_chars")
+                 "dest_writable", "dest_not_writable", "dest_chars", "dest_broad", "dest_long")
 
 
 class RefusalReason(str):

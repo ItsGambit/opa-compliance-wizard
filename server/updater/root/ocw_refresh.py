@@ -9,8 +9,8 @@ Two halves, one file (standard library only; nothing here ever executes anything
   APPLY (runs in ocw-refresh.service, a short-lived unit that can write the unit directory and the bin directory and nothing else): apply exactly
   that plan to a fixed table of targets, with a journal of the old bytes so a failure or a crash puts every file back.
 
-The unit rules (validate_unit) are "keep or tighten, never loosen" for what a unit may write, reach, hold or run as: every sandbox setting of the
-installed unit must be present with the same or a stricter value, nothing may be added to the paths, capabilities, address families or environment of a
+The unit rules (validate_unit) are "keep or tighten, never loosen" for what a unit can write, reach, hold or run as: every sandbox setting of the
+installed unit must be present with the same or a stricter value, nothing can be added to the paths, capabilities, address families or environment of a
 unit, the account and folders it uses stay identical, and the command a unit starts is fixed. They do NOT judge other settings (Description, After,
 timeouts, start limits, trigger intervals): those are listed in NOT_JUDGED. They catch mistakes in a release; they are not a barrier against a stolen
 signing key (a signed release already gets root through the updater's own code), and SECURITY.md says so.
@@ -134,14 +134,14 @@ def parse_unit(text):
         if m:
             section = m.group(1)
             if section not in ALLOWED_KEYS:
-                raise RefreshError("unit_invalid", f"section [{section}] is not one a refresh may carry")
+                raise RefreshError("unit_invalid", f"section [{section}] is not one a refresh can carry")
             continue
         if section is None or "=" not in line:
             raise RefreshError("unit_invalid", "a line outside a section, or not key=value")
         key, value = line.split("=", 1)
         key, value = key.strip(), value.strip()
         if key not in ALLOWED_KEYS[section]:
-            raise RefreshError("unit_invalid", f"{key}= is not a setting a refresh may carry (in [{section}])")
+            raise RefreshError("unit_invalid", f"{key}= is not a setting a refresh can carry (in [{section}])")
         if not value and key not in ("Description", "CapabilityBoundingSet"):   # (an empty capability set is the tightest there is)
             raise RefreshError("unit_invalid", f"{key}= has no value (a reset is not accepted)")
         out.append((section, key, value))
@@ -179,7 +179,7 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
     want = expected_exec(name, values)
     if want is None:
         if execs:
-            raise RefreshError("unit_invalid", f"{name} may not start anything")
+            raise RefreshError("unit_invalid", f"{name} is not allowed to start anything")
     elif execs != [("ExecStart", want)]:
         raise RefreshError("unit_invalid", f"{name}: ExecStart must be exactly '{want}'")
     # the environment: exactly the installed assignments (every word of every line, not only the first), from the allowed names, and the paths the
@@ -187,7 +187,7 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
     new_env, old_env = _env_assignments(new), _env_assignments(old)
     for word in new_env:
         if word.split("=", 1)[0] not in ENV_NAMES:
-            raise RefreshError("unit_invalid", f"{name}: Environment={word.split('=', 1)[0]} is not one a refresh may set")
+            raise RefreshError("unit_invalid", f"{name}: Environment={word.split('=', 1)[0]} is not one a refresh can set")
     if new_env != old_env:
         raise RefreshError("loosened", f"{name}: the Environment= settings differ from the installed unit")
     pinned = {"OCW_OPT_DIR": values["__OPT_DIR__"], "OCW_DATA_DIR": values["__DATA_DIR__"]}
@@ -209,7 +209,7 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
     for section, key in sorted(ON_ONLY):
         o, n = _vals(old, section, key), _vals(new, section, key)
         if n and not _is_true(n[-1]):
-            raise RefreshError("loosened", f"{name}: {key}= may only be switched on")
+            raise RefreshError("loosened", f"{name}: {key}= can only be switched on")
         if o and _is_true(o[-1]) and not (n and _is_true(n[-1])):
             raise RefreshError("loosened", f"{name}: {key}= was on and is not")
     o, n = _vals(old, "Service", "ProtectSystem"), _vals(new, "Service", "ProtectSystem")
@@ -274,7 +274,7 @@ def read_plain(path, limit=MAX_PLAN_BYTES, root_only=True):
 
 
 def check_directory(path):
-    """A directory the refresh may write into: absolute, resolved (no link in the way), root-owned and not writable by others."""
+    """A directory the refresh can write into: absolute, resolved (no link in the way), root-owned and not writable by others."""
     if not isinstance(path, str) or not os.path.isabs(path) or os.path.realpath(path) != path:
         raise RefreshError("unsafe_target", f"{path} is not an absolute path without links")
     st = os.lstat(path)

@@ -105,7 +105,7 @@ def _audit(cfg, host, action, details):
 
 
 def _denied(path):
-    """True when this process may not look at `path` (a person who is not root, looking into a folder only root can open)."""
+    """True when this process cannot look at `path` (a person who is not root, looking into a folder only root can open)."""
     try:
         os.stat(path)
     except PermissionError:
@@ -135,6 +135,15 @@ def encrypted_backups_summary(cfg):
         pass
     except (OSError, ValueError, AttributeError):
         out["refused"] = "unknown"
+    # P4 A-M6: what the application wrote for root (fixed words only): the schedule, whether a backup is running, the last good one and the last try
+    app = bk.read_app_state(cfg.data) if getattr(cfg, "data", None) else None
+    out["app_state"] = bool(app)
+    out["backup_running"] = bool(app.get("running")) if app else None
+    out["schedule"] = ({"on": bool(app.get("schedule_on")), "time": app.get("schedule_time") if re.fullmatch(r"[0-2]\d:[0-5]\d", str(app.get("schedule_time"))) else None}
+                       if app else None)
+    out["last_ok"] = app.get("last_ok_at") if app and re.fullmatch(r"[0-9T:\-]{20}", str(app.get("last_ok_at"))) else None
+    out["last_try"] = app.get("last_try") if app and app.get("last_try") in ("ok", "failed", "skipped", "interrupted") else None
+    out["last_reason"] = app.get("last_reason") if app and re.fullmatch(r"[a-z_]{1,40}", str(app.get("last_reason"))) else None
     return out
 
 
@@ -193,6 +202,7 @@ def collect_status(cfg):
     journal = ocw_refresh.journal_state(cfg)
     if journal == "unreadable":
         needs_root.append("refresh record")
+    _eb = encrypted_backups_summary(cfg)
     return {"installed": cur, "installed_since": since, "installed_signed_by": cur_staged.get("key_id"), "previous": prev,
             "latest": uc.get("latest_version"), "latest_checked": uc.get("last_check_at"), "staged": staged, "schedule": sched,
             "updater": {"activator": act.ACTIVATOR_VERSION, "release": act.updater_release(cfg), "installer": cfg.install_sh_version or None,
@@ -203,7 +213,7 @@ def collect_status(cfg):
             "keys": [{"key_id": k["key_id"], "role": k["role"], "status": k["status"], "since": k["since"]} for k in trust["keys"]],
             "keys_error": trust.get("error"), "backups": {"count": len(backups), "bytes": bsize},
             "state": st, "last_run": hist[-1] if hist else None, "failures": act.read_json(cfg.failures_path, {}),
-            "encrypted_backups": encrypted_backups_summary(cfg), "needs_root": needs_root}
+            "encrypted_backups": _eb, "backup_running": _eb.get("backup_running"), "needs_root": needs_root}
 
 
 def _older_than_installed_note(latest, installed):
@@ -346,6 +356,15 @@ def cmd_status(a, cfg, host):
     else:
         print(f"encrypted backups  {eb['keys']} keys, the newest {eb['keep']} daily backups kept, key file version {eb['version']}, folder {eb['folder']}"
               + (f"; BACKUPS PAUSED, the folder was refused ({eb['refused']}): run `sudo ocw-updater backup-key list`" if eb["refused"] else ""))
+        if eb.get("app_state"):
+            sched = eb.get("schedule") or {}
+            line = ("schedule on, daily %s UTC" % (sched.get("time") or "?")) if sched.get("on") else "schedule off"
+            line += "; last ok %s" % (eb.get("last_ok") or "never")
+            if eb.get("last_try") and eb["last_try"] != "ok":
+                line += "; last try %s%s" % (eb["last_try"], (" (%s)" % eb["last_reason"]) if eb.get("last_reason") else "")
+            if eb.get("backup_running"):
+                line += "; a backup is running now"
+            print(f"backup state       {line}")
     if "release keys" in s["needs_root"]:
         print("keys           not readable (run as root)")
     elif s["keys_error"]:
@@ -780,7 +799,7 @@ def _refresh_updater(a, cfg, host):
                 if state == "none":
                     if ocw_refresh.clear_orphan_state(cfg):
                         _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_record_cleared", "detail": "no record of the interrupted refresh was found; the state note was replaced and the files were not checked", "via": "cli"})
-                        print("Nothing to recover: no record of an interrupted refresh was found (the installer may have removed it). The page still said "
+                        print("Nothing to recover: no record of an interrupted refresh was found (the installer can remove it). The page still said "
                               "the refresh did not finish, so that note was replaced; the updater's files were not checked. Run "
                               "`sudo ocw-updater refresh-updater` to check and refresh them.")
                         return EXIT_OK
@@ -788,7 +807,7 @@ def _refresh_updater(a, cfg, host):
                     return EXIT_OK
                 what = ocw_refresh.recover(cfg, host)
                 if what == "corrupt":
-                    print("The record of the interrupted refresh cannot be used, so this command changed nothing. Some of the updater's own files may be "
+                    print("The record of the interrupted refresh cannot be used, so this command changed nothing. Some of the updater's own files can be "
                           "partly replaced. One step: " + ocw_refresh.INSTALLER_MESSAGE + ".", file=sys.stderr)
                     return EXIT_OPERATOR
                 ocw_refresh.note_recovery(cfg, what)
@@ -1049,9 +1068,17 @@ def follow(a, cfg, host, cid):
                     repaired = True
                     _wake_updater(cfg, host)
                 if unclaimed >= UNCLAIMED_GIVE_UP_S:
-                    print("The updater has not picked up this request in %d seconds. Its watcher unit may have stopped after starting too often. "
+                    # P4 S-M8: a request the command gave up on is withdrawn, so it cannot start an upgrade hours later with nobody watching
+                    try:
+                        os.unlink(os.path.join(cfg.requests, f"{cid}.json"))
+                        withdrawn = "The request was withdrawn: nothing will start by itself. Run the command again after the watcher is started."
+                    except FileNotFoundError:
+                        withdrawn = "The updater took the request while this command was giving up: check `sudo ocw-updater status`."
+                    except OSError:
+                        withdrawn = "The request could not be withdrawn and stays in the inbox: it is taken once the updater runs, within 24 hours."
+                    print("The updater has not picked up this request in %d seconds. Its watcher unit is not taking requests (systemd stops a unit that starts too often). "
                           "Run:\n  sudo systemctl reset-failed ocw-upgrade.path ocw-upgrade.service && sudo systemctl start ocw-upgrade.path\n"
-                          "then `sudo ocw-updater status`. The request stays in the inbox and is taken once the updater runs." % unclaimed, file=sys.stderr)
+                          "then `sudo ocw-updater status`. %s" % (unclaimed, withdrawn), file=sys.stderr)
                     return EXIT_OPERATOR
             else:
                 unclaimed = 0
@@ -1284,7 +1311,7 @@ def cmd_clear_failure(a, cfg, host):
         closed = st.get("correlation_id")
     _audit(cfg, host, "upgrade.clear_failure", {"cleared": cleared, "via": "cli", "closed_run": closed, "correlation_id": None})
     if cleared:
-        print(f"failure record cleared ({', '.join(cleared)} may be staged and applied again)")
+        print(f"failure record cleared ({', '.join(cleared)} can be staged and applied again)")
     elif closed:
         print(f"nothing was recorded against a version; the failed run {closed} was closed by you ({st.get('result')})")
     else:
@@ -1454,6 +1481,12 @@ def cmd_backup_key(a, cfg, host):
             return EXIT_REFUSED
 
         def go():
+            ok, line = _first_run_folder(cfg, host, actor, store.read())
+            if not ok:
+                print("refused: " + line + " Nothing was added.", file=sys.stderr)
+                return EXIT_REFUSED
+            if line:
+                print(line)
             try:
                 new = store.add_key(text, a.label, actor)
             except bk.BackupKeyError as exc:
@@ -1542,34 +1575,20 @@ def cmd_backup_destination(a, cfg, host):
 
     def go():
         unit = cfg.backend_service
-        gpath = bk.grant_path(cfg.systemd_dir, unit)
-        try:
-            had, prev = bk.read_grant(gpath)
-        except OSError:
-            had, prev = False, None
-        try:
-            grant = bk.write_grant(cfg.systemd_dir, unit, path)      # the grant first: a crash after it leaves a grant nobody uses, which the next reconcile corrects
-        except (OSError, bk.BackupKeyError) as exc:
-            print("refused: the service's write grant could not be written (%s). Nothing was changed." % (getattr(exc, "strerror", None) or getattr(exc, "message", None) or type(exc).__name__),
-                  file=sys.stderr)
+        res = _set_destination_core(cfg, host, actor, uid, path)
+        if res["status"] == "grant_failed":
+            print("refused: the service's write grant could not be written (%s). Nothing was changed." % res["why"], file=sys.stderr)
             return EXIT_REFUSED
-        try:
-            new = _bk_store(cfg).set_destination(path, actor, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT)
-        except bk.BackupKeyError as exc:
-            if exc.kind == "unchanged":
-                # the same folder again: this is how a missing or edited grant is repaired. The key file is untouched; the grant was (re)written above.
-                bk.clear_refusal_marker(cfg.updater_dir)
-                reloaded = host.daemon_reload()
-                _bk_audit(cfg, "backup.destination_grant", _bk_store(cfg).read(), actor, {"path": path, "grant": grant})
-                print("The backup folder is already %s. The service's write grant for it is in place (%s)%s." % (path, grant, "" if reloaded else "; systemd could not be reloaded: run `sudo systemctl daemon-reload` first"))
-                print("If the service was started before the grant changed, restart it:  sudo systemctl restart %s" % unit)
-                return EXIT_OK
-            _put_back_grant(cfg, had, prev)
-            print("refused: " + exc.message, file=sys.stderr)
+        if res["status"] == "refused":
+            print("refused: " + res["why"], file=sys.stderr)
             return EXIT_REFUSED
-        bk.clear_refusal_marker(cfg.updater_dir)
-        reloaded = host.daemon_reload()
-        _bk_audit(cfg, "backup.destination_changed", new, actor, {"path": path, "grant": grant})
+        grant, reloaded = res["grant"], res["reloaded"]
+        if res["status"] == "unchanged":
+            # the same folder again: this is how a missing or edited grant is repaired. The key file is untouched; the grant was (re)written above.
+            print("The backup folder is already %s. The service's write grant for it is in place (%s)%s." % (path, grant, "" if reloaded else "; systemd could not be reloaded: run `sudo systemctl daemon-reload` first"))
+            print("If the service was started before the grant changed, restart it:  sudo systemctl restart %s" % unit)
+            return EXIT_OK
+        new = res["new"]
         print("Backup folder set (key file version %d)." % new["serial"])
         print("The service can write to %s after it is restarted (the grant was %s%s)." % (path, grant, "" if reloaded else "; systemd could not be reloaded: run `sudo systemctl daemon-reload` first"))
         print("Restart it when you are ready:  sudo systemctl restart %s" % unit)
@@ -1577,6 +1596,100 @@ def cmd_backup_destination(a, cfg, host):
               "\"The backup folder isn't writable by the OCW service\". The grant for the previous folder ends at the same restart.")
         return EXIT_OK
     return _locked(cfg, go)
+
+
+def _set_destination_core(cfg, host, actor, uid, path):
+    """The one place a backup folder is set (P4, MD1): used by `backup-destination set` and by `backup-key add` on a first run. The grant first (a
+    crash after it leaves a grant nobody uses, which the next reconcile corrects), then the key file, then the marker and the reload; the caller holds
+    root's lock and has validated `path`. Returns {"status": "set" | "unchanged" | "grant_failed" | "refused", ...}."""
+    unit = cfg.backend_service
+    gpath = bk.grant_path(cfg.systemd_dir, unit)
+    try:
+        had, prev = bk.read_grant(gpath)
+    except OSError:
+        had, prev = False, None
+    try:
+        grant = bk.write_grant(cfg.systemd_dir, unit, path)
+    except (OSError, bk.BackupKeyError) as exc:
+        return {"status": "grant_failed", "why": getattr(exc, "strerror", None) or getattr(exc, "message", None) or type(exc).__name__}
+    try:
+        new = _bk_store(cfg).set_destination(path, actor, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT)
+    except bk.BackupKeyError as exc:
+        if exc.kind == "unchanged":
+            bk.clear_refusal_marker(cfg.updater_dir)
+            reloaded = host.daemon_reload()
+            _bk_audit(cfg, "backup.destination_grant", _bk_store(cfg).read(), actor, {"path": path, "grant": grant})
+            return {"status": "unchanged", "grant": grant, "reloaded": reloaded}
+        _put_back_grant(cfg, had, prev)
+        return {"status": "refused", "why": exc.message}
+    bk.clear_refusal_marker(cfg.updater_dir)
+    reloaded = host.daemon_reload()
+    _bk_audit(cfg, "backup.destination_changed", new, actor, {"path": path, "grant": grant})
+    return {"status": "set", "new": new, "grant": grant, "reloaded": reloaded}
+
+
+def _make_default_folder(path, uid, gid):
+    """Makes the default backup folder when it is not there: 0700, owned by the application account, created through a handle on its parent that
+    follows no link. Returns "made" or "there"; raises bk.BackupKeyError with the reason when it cannot be made."""
+    parent, base = os.path.split(path)
+    try:
+        pst = os.lstat(parent)
+    except OSError:
+        raise bk.BackupKeyError("%s does not exist, so the default backup folder cannot be made." % parent, "dest_missing")
+    if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+        raise bk.BackupKeyError("%s is a link or not a folder, so the default backup folder is not made there." % parent, "dest_symlink")
+    try:
+        pfd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as exc:
+        raise bk.BackupKeyError("%s cannot be opened (%s), so the default backup folder cannot be made." % (parent, exc.strerror or type(exc).__name__), "dest_missing")
+    try:
+        try:
+            os.mkdir(base, 0o700, dir_fd=pfd)
+        except FileExistsError:
+            return "there"
+        except OSError as exc:
+            raise bk.BackupKeyError("The default backup folder could not be made (%s)." % (exc.strerror or type(exc).__name__), "dest_missing")
+        try:
+            os.chown(base, uid, gid if gid is not None else -1, dir_fd=pfd, follow_symlinks=False)
+            os.chmod(base, 0o700, dir_fd=pfd)
+        except OSError as exc:
+            raise bk.BackupKeyError("The default backup folder was made but its owner could not be set (%s)." % (exc.strerror or type(exc).__name__), "dest_owner")
+    finally:
+        os.close(pfd)
+    return "made"
+
+
+def _first_run_folder(cfg, host, actor, cur):
+    """`backup-key add` on a key file with no folder set up: the default folder is made if missing, checked and given its write grant by the same
+    code as `backup-destination set` (MD1). Returns (True, one line to print) or (False, the refusal text with the two commands). A folder that is
+    already set up (not the default, or the grant is in place) is left alone: (True, None)."""
+    path = bk.DEFAULT_DESTINATION
+    if cur.get("destination") != path:
+        return True, None
+    try:
+        had, text = bk.read_grant(bk.grant_path(cfg.systemd_dir, cfg.backend_service))
+    except OSError:
+        had, text = False, None
+    if had and bk.folder_of_grant(text) == path:
+        return True, None
+    uid, gid = _bk_app_uid(cfg), cfg.ids()[1]
+    account = getattr(cfg, "app_user", None) or "the application account"
+    hint = ("Fix it, or choose another folder, then add the key again:\n  sudo install -d -o %s -g %s -m 0700 <folder>\n  sudo ocw-updater backup-destination set <folder>"
+            % (account, account))
+    if uid is None:
+        return False, "the application account is not known (config.json has no valid app_user), so the default backup folder cannot be set up. " + hint
+    try:
+        made = _make_default_folder(path, uid, gid)
+        bk.validate_destination(path, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT)
+    except bk.BackupKeyError as exc:
+        return False, "the default backup folder %s cannot be used: %s %s" % (path, exc.message, hint)
+    res = _set_destination_core(cfg, host, actor, uid, path)
+    if res["status"] == "grant_failed":
+        return False, "the default backup folder %s is ready but the service's write grant could not be written (%s). %s" % (path, res["why"], hint)
+    if res["status"] == "refused":
+        return False, "the default backup folder %s cannot be used: %s %s" % (path, res["why"], hint)
+    return True, ("Set up the default backup folder %s (%s, owned by the application account) and the service's write grant. "
+                  "Restart the service when you are ready: sudo systemctl restart %s" % (path, "made" if made == "made" else "it was already there", cfg.backend_service))
 
 
 def _put_back_grant(cfg, had, prev):
@@ -1640,6 +1753,14 @@ def cmd_backup(a, cfg, host):
         plan = _bk_child(cfg, ["delete-plan"] + (["--key", a.key] if a.key else list(a.names)))
         if plan is None:
             return EXIT_REFUSED
+        # P4 S-M9: what root records is what root asked for. The plan comes from the application account's code: a list that holds a name root did not
+        # type, or a count that does not match its list, is refused before anything is written or deleted.
+        if a.names and not set(plan["names"]) <= set(a.names):
+            print("refused: the backup tool named a backup that was not asked for. Nothing was deleted.", file=sys.stderr)
+            return EXIT_REFUSED
+        if plan["count"] != len(plan["names"]):
+            print("refused: the backup tool's count does not match its list. Nothing was deleted.", file=sys.stderr)
+            return EXIT_REFUSED
         print("Delete %d backups (%s) from %s? Copies outside this server are not touched." % (plan["count"], _human(plan["bytes"]), plan["folder"]))
         if a.key and type(plan.get("not_in_index")) is int and plan["not_in_index"] > 0:
             print("Note: %d backup file(s) in that folder are not in OCW's list, so OCW can't tell whether this key can open them. They are NOT deleted by --key; "
@@ -1667,7 +1788,8 @@ def cmd_backup(a, cfg, host):
                                                       "--loginuid", str(actor["loginuid"])] + (["--key", a.key] if a.key else list(a.names)))
         if res is None:
             return EXIT_REFUSED
-        done_names = [n for n in (res.get("names") or []) if isinstance(n, str)]
+        planned = set(plan_names)
+        done_names = [n for n in (res.get("names") or []) if isinstance(n, str) and n in planned]
         freed = res.get("bytes_freed")
         try:
             store.append_history("backup.deleted", actor, {"req": req_id, "count": len(done_names), "names": done_names[:HISTORY_NAMES_MAX],
@@ -2283,16 +2405,16 @@ ocw-updater stage <ocw-X.Y.Z.tar.gz | X.Y.Z>        verify + stage a signed rele
 ocw-updater apply <X.Y.Z> [--at "YYYY-MM-DD HH:MM" [--tz ZONE]]   install a staged release (typed confirmation) [root]
 ocw-updater cancel                                  cancel a scheduled upgrade                               [root]
 ocw-updater rollback                                put the previous CODE back (typed ROLLBACK)              [root]
-ocw-updater restore --confirm RESTORE               put the pre-upgrade ARCHIVE copy back (loses newer data) [root]
+ocw-updater restore --confirm RESTORE               put the pre-upgrade ARCHIVE copy back, not an encrypted backup (loses newer data) [root]
 ocw-updater bundle [--correlation ID] [--include-hosts]   build a redacted support bundle                    [root]
 ocw-updater clear-failure                           allow a version that failed to be tried again            [root]
-ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
-ocw-updater restore-prepare --from-tar - --sha256 HEX | --from-pipe --sha256 HEX | FILE --identity-from-tty   stage and check an encrypted backup; changes nothing live
+ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies, not encrypted backups: see backup keep / delete (never the newest) [root]
+ocw-updater restore-prepare --from-tar - --sha256 HEX | --from-pipe --sha256 HEX | FILE --identity-from-tty   stage and check an encrypted backup; changes nothing live [root]
 ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
 ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
 ocw-updater backup-key list | add --file F --label T | remove FINGERPRINT [--stop-backups]   backup keys (public halves), root only
 ocw-updater backup-destination set FOLDER           where backups are written [root]
-ocw-updater backup keep N | backup delete NAME... | --key FINGERPRINT   how many backups are kept; delete named backups [root]
+ocw-updater backup keep N | backup delete NAME... | --key FINGERPRINT   how many encrypted backups are kept (N is 3 to 365); delete named ones [root]
 ocw-updater storage-check                           look at the storage as root and record it (what System health shows)         [root]
 ocw-updater storage status | check | require on|off   the storage status, a re-check, and the break-glass switch of "Require encrypted storage" (run as the application account)
 ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]

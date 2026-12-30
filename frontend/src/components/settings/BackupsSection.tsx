@@ -345,8 +345,11 @@ function StatusNote({ data }: { data: BackupsView }) {
   const next = data.schedule.on ? `Next: daily at ${utcWithLocal(data.schedule.time)}.` : ''
   if (data.blocked) {
     // R4 R3-M1: while backups are blocked the red note says what to do; this note states the fact only, in a neutral tone (no action that is switched off)
-    if (info?.kind === 'failed') return <Note tone="neutral">The last backup failed ({info.why ?? 'it did not finish'}). {last ? <>The last good backup is from <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'}</Note>
-    return <Note tone="neutral">{last ? <>Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'}</Note>
+    // a pause that comes from a lost settings file or key file says nothing about whether backups were made before: the files that held that are the ones in question
+    const unknownPast = data.blocked.reason === 'state'
+    const none = unknownPast ? 'Backups are paused.' : 'No backup has been made yet.'
+    if (info?.kind === 'failed') return <Note tone="neutral">The last backup failed ({info.why ?? 'it did not finish'}). {last ? <>The last good backup is from <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : none}</Note>
+    return <Note tone="neutral">{last ? <>Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : none}</Note>
   }
   if (info?.kind === 'failed') {
     return <Note tone="warn">The last backup failed ({info.why ?? 'it did not finish'}). {last ? <>The last good backup is from <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'} See Backups below.</Note>
@@ -573,7 +576,7 @@ export function BackupsSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Restore test record</h3>
-        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">{data.restore_test ? `Last restore drill recorded: ${formatCalendarDay(data.restore_test.at)}, by ${data.restore_test.by}.` : 'No restore drill recorded yet.'} Run the drill in a lab, then record it here.</p>
+        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">{data.restore_test ? `Last restore drill recorded: ${formatCalendarDay(data.restore_test.at)}, by ${data.restore_test.by}.` : 'No restore drill recorded yet.'} Run the restore drill on a spare server, then record it in Settings &gt; Backups.</p>
         <form className="mt-3 flex flex-wrap items-end gap-2" noValidate onSubmit={e => { e.preventDefault(); if (drill) save.mutate({ kind: 'restore_test', date: drill }) }}>
           <div>
             <label htmlFor="bk-drill" className="block text-sm font-semibold text-text">Date of the drill</label>

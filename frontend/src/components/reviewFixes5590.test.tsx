@@ -120,7 +120,7 @@ describe('System health', () => {
     const rows = within(block).getAllByRole('listitem')
     expect(rows[0].textContent).toMatch(/Open files/)     // Critical before Warning
     expect(rows[1].textContent).toMatch(/Memory/)
-    expect(within(block).getAllByRole('link', { name: 'View in Logs' }).length).toBeGreaterThan(0)
+    expect(within(block).getAllByRole('link', { name: /View .* in Logs/ }).length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: /Download diagnostics/ }).length).toBeGreaterThan(0)
     expect(screen.getByTestId('health-collapsed-time').hasAttribute('open')).toBe(false)
     expect(screen.queryByTestId('health-collapsed-process')).toBeNull()      // a section with a problem stays open

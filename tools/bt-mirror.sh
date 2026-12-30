@@ -43,6 +43,7 @@ job_needs() {
     verifier-py39) echo "py:3.9 tool:git" ;;
     frontend-build-min-node-*) echo "node:${1#frontend-build-min-node-} tool:git" ;;
     website) echo "tool:git tool:python3 tool:php tool:curl tool:bash" ;;
+    age-gates) echo "py:3.12 tool:git" ;;
     *) return 1 ;;
   esac
 }
@@ -238,6 +239,15 @@ job_verifier_py39() {   # the auditors' checking program runs on an auditor's Py
 job_min_node() {   # frontend-build-min-node-<version>
   co "frontend-build-min-node-$1" && cd frontend && withnode "$1" && npm ci --ignore-scripts && npx vite build
 }
+job_age_gates() {   # the age interoperability gates against the pinned reference tools; a skipped case fails (same rule as the age-gates recipe)
+  local ref="${BT_CACHE_DIR:-$HOME/bt-cache}/ocw-ref-tools" out="$W/tmp/age-gates.out" code
+  co age-gates && mkvenv 3.12 "$W/venv-age" && pipi "$W/venv-age/bin/python" -r requirements-dev.txt || return 1
+  if [ ! -f "$ref/SOURCES.json" ]; then "$W/venv-age/bin/python" tools/fetch_ref_tools.py "$ref" || return 1; fi
+  OCW_REF_TOOLS="$ref" "$W/venv-age/bin/python" -m pytest tests/test_age_gates_5720.py tests/test_age_lite_5720.py -q -rs -p no:cacheprovider 2>&1 | tee "$out"
+  code=${PIPESTATUS[0]}
+  if grep -Eq '[0-9]+ skipped' "$out"; then echo "age-gates: a gate case was skipped, which is a failure here"; return 1; fi
+  return "$code"
+}
 job_website() {
   co website || return 1
   python3 website/build/build.py --out "$W/tmp/website-dist" && bash website/tests/run.sh
@@ -254,6 +264,7 @@ dispatch() {   # dispatch <job>
     verifier-py39) job_verifier_py39 ;;
     frontend-build-min-node-*) job_min_node "${1#frontend-build-min-node-}" ;;
     website) job_website ;;
+    age-gates) job_age_gates ;;
     *) echo "bt-mirror: no job '$1'" >&2; return 2 ;;
   esac
 }

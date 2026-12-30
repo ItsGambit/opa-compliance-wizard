@@ -121,7 +121,7 @@ describe('System health (V-13)', () => {
     expect(within(open).getByText(/What to do:/).parentElement!.textContent).toMatch(/Restart the service/)
     expect(within(open).getByText(/At this rate the limit is reached in about 2 hours\./)).toBeTruthy()
     expect(within(open).getByRole('img', { name: /Open files, last 24 hours/ })).toBeTruthy()
-    expect(within(open).getByRole('link', { name: 'View in Logs' }).getAttribute('href')).toBe('#/logs?component=selfcheck')
+    expect(within(open).getByRole('link', { name: /View .* in Logs/ }).getAttribute('href')).toBe('#/logs?component=selfcheck')
     const uptime = rows.find(r => within(r).queryByText('Uptime and version'))!
     expect(within(uptime).queryByText(/What to do/)).toBeNull()
   })

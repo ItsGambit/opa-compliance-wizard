@@ -46,6 +46,7 @@ run_last = [
 # Run by the mirror but not by CI: the project website's build and its tests that need no browser or Apache.
 mirror_only = [
   "website",
+  "age-gates",      # 5.72.0 P4: the age interoperability gates (also `bt run age-gates`); a skipped case is a failure
 ]
 
 # CI jobs the mirror cannot run, each with the reason.

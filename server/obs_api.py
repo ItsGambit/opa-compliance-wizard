@@ -188,6 +188,7 @@ class WhatsNewSections(Serializable):
     added: List[str] = field(default_factory=list)
     changed: List[str] = field(default_factory=list)
     fixed: List[str] = field(default_factory=list)
+    removed: List[str] = field(default_factory=list)
     security_and_privacy: List[str] = field(default_factory=list)
     known_limitations: List[str] = field(default_factory=list)
 

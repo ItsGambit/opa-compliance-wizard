@@ -7,8 +7,8 @@ export function CopyBlock({ label, text, breakAll = false }: { label: string; te
   const [copied, setCopied] = useState(false)
   return (
     <div className="mt-2">
-      <div className="flex items-start gap-2">
-        <pre role="group" aria-label={label} tabIndex={0} className={`min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap ${breakAll ? 'break-all' : '[overflow-wrap:anywhere]'} rounded-[var(--radius-sm)] border border-border-input bg-bg-subtle p-2.5 text-[0.8125rem] text-text`}>{text}</pre>
+      <div className="flex flex-wrap items-start gap-2">
+        <pre role="group" aria-label={label} tabIndex={0} className={`min-w-[11rem] flex-1 overflow-x-auto whitespace-pre-wrap ${breakAll ? 'break-all' : '[overflow-wrap:anywhere]'} rounded-[var(--radius-sm)] border border-border-input bg-bg-subtle p-2.5 text-[0.8125rem] text-text`}>{text}</pre>
         <button type="button" className="btn-secondary btn-sm shrink-0 max-sm:min-h-11" aria-label={`Copy: ${label}`}
           onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000) }, () => toast({ title: 'Could not copy', description: 'Select the text and copy it by hand.', variant: 'error' })) }}>
           <ClipboardCopy size={14} aria-hidden="true" /> <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>

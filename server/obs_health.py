@@ -197,6 +197,7 @@ class HealthMonitor(object):
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
+        self.inbox_age_fn = None                            # tests inject (age, name) of the oldest waiting request
         self.ready_fn = None                                # tests inject the updater's ready file (default: the root updater's file)
         self.refresh_state_fn = None                        # tests inject the refresh state (default: the root updater's file)
         self.systemd_dir = "/etc/systemd/system"         # where the updater's managed drop-in for the service lives (tests move it)
@@ -209,6 +210,9 @@ class HealthMonitor(object):
         self.marker = runmark.RunMarker(self.logs_dir, version, clock)
 
         self._lock = threading.RLock()
+        self._apply_lock = threading.RLock()      # one writer of the Storage rows at a time (the read happens outside it)
+        self._storage_gen = 0
+        self._storage_applied = 0
         self._items = {}                 # key -> dict
         self._order = []
         self._listeners = []
@@ -593,6 +597,10 @@ class HealthMonitor(object):
         if self._started is None:
             self.start_up()
             return
+        last_tick, self._last_tick_now = getattr(self, "_last_tick_now", None), now
+        if last_tick is not None and now < last_tick - 5.0:        # the wall clock went back: carry on from the new time, not after the old one
+            self._last_minute = self._last_quarter = self._last_probe = 0.0
+            self.emit("WARN", "clock.stepped_back", "The server's clock went back; checks carry on from the new time.", minutes=int((last_tick - now) // 60))
         if self.breaker.is_open() and now - self._last_probe >= LOOP_WAIT_S - 0.5:
             self._last_probe = now
             ok, ms, reason = self._db_write_test()
@@ -898,21 +906,30 @@ class HealthMonitor(object):
         self._set("jobs.scheduler", "Scheduler", "jobs", state, "Last ran %s ago" % _duration(age),
                   TODO["scheduler"] if state != "ok" else None, now)
 
-    def _eval_threads(self, now):
-        """The two background loops (design H5): each stamps every pass. A loop older than its limit is Critical here and turns
-        /healthz?strict=1 red. When the alert thread is the one that stopped, this thread sends the last-resort message (A24), once per outage."""
+    def _thread_rows(self, now):
+        """The two loop rows, from the stamps. Cheap (no I/O), so `system_health()` redoes them at read time: a self-check loop that stopped cannot
+        keep its own "running" row on the page. Returns the alert loop's age (None when unknown)."""
         age = self.stamp_age("selfcheck")
         if age is not None:
             stale = age > SELFCHECK_STALE_S
-            self._set("jobs.selfcheck_thread", "Self-check thread", "jobs", "critical" if stale else "ok",
-                      "Its loop last ran %s ago." % _duration(age) if stale else "Its loop is running.",
+            self._set("jobs.selfcheck_thread", "Health checks", "jobs", "critical" if stale else "ok",
+                      "Stopped %s ago, so this page is not being updated." % _duration(age) if stale else "Running.",
                       "Restart the service, then open Logs and search for selfcheck." if stale else None, now, logs_filter="component=selfcheck")
         a_age = self._provider("alerts_loop_age")
         if isinstance(a_age, (int, float)):
             stale = a_age > ALERTS_STALE_S
             self._set("jobs.alert_thread", "Alert sender", "jobs", "critical" if stale else "ok",
-                      "Its loop last ran %s ago, so alerts are not being sent." % _duration(a_age) if stale else "Its loop is running.",
+                      "Stopped %s ago, so alerts are not being sent." % _duration(a_age) if stale else "Running.",
                       "Restart the service, then open Logs and search for alerts." if stale else None, now, logs_filter="component=alerts")
+            return a_age
+        return None
+
+    def _eval_threads(self, now):
+        """The two background loops (design H5): each stamps every pass. A loop older than its limit is Critical here and turns
+        /healthz?strict=1 red. When the alert thread is the one that stopped, this thread sends the last-resort message (A24), once per outage."""
+        a_age = self._thread_rows(now)
+        if a_age is not None:
+            stale = a_age > ALERTS_STALE_S
             if stale and not self._a24_sent:
                 self._a24_sent = True
                 self.emit("ERROR", "selfcheck.alert_thread_stopped", "The alert thread has stopped; sending the last-resort message.", minutes=int(a_age // 60))
@@ -952,21 +969,23 @@ class HealthMonitor(object):
             last = self._persisted_last(job)
             if last is not None and last <= now:
                 # it ran before the last restart: the clock is its last run, not this process's start (design SW-M1)
-                late = now - last > 2 * interval
+                late = now - last > 2 * interval and job not in RESULT_ROW_JOBS
                 self._set("jobs." + job, label, "jobs", "warning" if late else "ok",
                           "Last run %s ago (before the server last started). It is scheduled about every %s%s" % (
                               _duration(now - last), _duration(interval), "; a scheduled run is late." if late else "."),
                           TODO["job"] if late else None, now, logs_filter="component=scheduler")
                 continue
             base = max(self._started or now, self._job_since.get(job) or 0)       # never run: from the later of the start and the schedule turned on
-            late = now - base > 2 * interval
+            late = now - base > 2 * interval and job not in RESULT_ROW_JOBS
             self._set("jobs." + job, label, "jobs", "warning" if late else "ok",
                       "Not run since the server started. It is scheduled about every %s%s" % (_duration(interval), "; a scheduled run is late." if late else "."),
                       TODO["job"] if late else None, now, logs_filter="component=scheduler")
         for job, j in jobs.items():
             label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
-            late = bool(j.get("interval_s")) and now - j["last_at"] > 2 * j["interval_s"]
+            late = bool(j.get("interval_s")) and now - j["last_at"] > 2 * j["interval_s"] and job not in RESULT_ROW_JOBS
             state = "critical" if j["fails"] >= 3 else "warning" if (j["outcome"] in ("failed", "partial") or late) else "ok"
+            if job in RESULT_ROW_JOBS:
+                state = "ok"             # the Backups result row owns late and failed, and its alert (5.72.0 P4: the page and the alerts agree)
             reading = "Last run %s ago, %s" % (_duration(now - j["last_at"]), {"ok": "succeeded", "failed": "failed",
                       "partial": "incomplete", "cancelled": "cancelled", "skipped": "skipped"}.get(j["outcome"], j["outcome"]))
             if j.get("ms"):
@@ -1464,22 +1483,59 @@ class HealthMonitor(object):
 
     def _eval_updater_watcher(self, now):
         """The updater's own watcher (5.72.0): root's `updater-ready.json` says whether the unit that starts an upgrade is running and whether the
-        last upgrade service run failed. Critical while either is dead (upgrades and storage checks stop until it runs). The file is written at the
-        daily run, after a rollback and before an apply, so the row can trail the real state by up to a day. No file, a unit switched off or a
-        value that is not one of the known words: no claim."""
+        last upgrade service run failed, and when it wrote that (`written_at`). Rows, worst first:
+          - a request this application left in the inbox that nothing picked up for 10 minutes: Critical (design H4);
+          - the file older than 8 days, or absent more than 26 hours after this start (the first daily run has had its chance): Critical;
+          - older than 49 hours (two missed daily runs): Warning; present but unreadable, oversized, a link or not JSON: Warning;
+          - absent: Info (shown as off) until its first run; a unit that is stopped or a service run that failed: Critical;
+          - everything as it should be: OK.
+        A stale or unreadable record never leaves an old OK row behind."""
         try:
-            doc = (self.ready_fn or read_updater_ready)()
+            doc = (self.ready_fn or read_updater_ready_full)()
         except Exception as exc:      # noqa: BLE001
             logging.getLogger("ocw.health").warning("updater ready file not readable: %s", type(exc).__name__)
-            return
-        if not doc:
-            return
+            doc = {"state": "unreadable"}
         key, label = "updater.watcher", "Updater watcher"
+        if not doc:
+            doc = {"state": "absent"}
+        state = doc.get("state", "ok")
+        todo = "On the server, run:\nsudo ocw-updater status"
+        waiting = None
+        try:
+            waiting = (self.inbox_age_fn or oldest_inbox_request)(now)
+        except Exception:      # noqa: BLE001
+            waiting = None
+        if waiting is not None and waiting[0] > REQUEST_WAIT_S:
+            self._set(key, label, "updater", "critical",
+                      "The updater has not picked up the request from %s." % datetime.fromtimestamp(now - waiting[0], timezone.utc).strftime("%b %-d, %H:%M UTC"), todo, now, logs_filter="component=updater")
+            return
+        if state == "unreadable":
+            self._set(key, label, "updater", "warning", "The updater's readiness record can't be read.", todo, now, logs_filter="component=updater")
+            return
+        if state == "absent":
+            up = now - (self._started or now)
+            if up > READY_FIRST_RUN_S:
+                self._set(key, label, "updater", "critical", "The updater has not reported since this server started, more than a day ago.",
+                          todo, now, logs_filter="component=updater")
+            else:
+                self._set(key, label, "updater", "off", "The updater reports its readiness after its next run.", now=now)
+            return
+        written = doc.get("written_at")
+        if isinstance(written, int) and not isinstance(written, bool):
+            age = now - written
+            if age > READY_STALE_CRIT_S:
+                self._set(key, label, "updater", "critical", "The updater has not reported for %d days." % (age // 86400), todo, now,
+                          logs_filter="component=updater")
+                return
+            if age > READY_STALE_WARN_S:
+                self._set(key, label, "updater", "warning", "The updater has not reported for %d hours." % (age // 3600), todo, now,
+                          logs_filter="component=updater")
+                return
         path, svc = doc.get("path_unit_active"), doc.get("upgrade_service")
         if path == "stopped" or svc == "failed":
             what = "the unit that starts upgrades is stopped" if path == "stopped" else "the last upgrade service run failed"
             self._set(key, label, "updater", "critical", "The updater's watcher is not running (%s). Upgrades and storage checks stop until it runs." % what,
-                      "On the server, run: sudo ocw-updater status", now, logs_filter="component=updater")
+                      todo, now, logs_filter="component=updater")
         elif path == "active" and svc == "ok":
             self._set(key, label, "updater", "ok", "The updater's watcher is running.", now=now)
         else:
@@ -1538,22 +1594,38 @@ class HealthMonitor(object):
         self._set("runtime.platform", "Platform support", "runtime", state, reading, todo, now)
 
     # -- storage encryption (5.69.0): the items come from the storage state (server/storage_status.py)
+    def refresh(self, name="storage"):
+        """Rebuild one provider's rows now (a backup job ended, a setting changed) from any thread. Today only "storage"."""
+        if name != "storage":
+            raise ValueError("unknown provider")
+        self._eval_storage(self.clock())
+
     def _eval_storage(self, now):
+        """Reads the Storage provider and writes its rows. Called from the self-check thread, the backup job and request threads, so each read
+        takes a number first and a read that finishes after a newer one has landed is dropped: a slow older read never writes stale rows (a good
+        backup showing as failed) or stale alert fields over fresh ones."""
+        with self._apply_lock:
+            self._storage_gen += 1
+            gen = self._storage_gen
         items = self._provider("storage")
         if not items:
             return
         keep = set()
         from server import backup_alerts
         items, meta = backup_alerts.split_rows(items)         # alert fields, holds and clear texts go to the alert manager, never to the page's rows
-        self._alert_meta = meta
-        for it in items:
-            keep.add(it["key"])
-            self._set(it["key"], it["label"], "storage", it["state"], it["reading"], it.get("what_to_do"), now)
-        with self._lock:                                  # the requirement item disappears when the requirement is turned off
-            for key in [k for k in self._items if k.startswith("storage.") and k not in keep]:
-                self._items.pop(key, None)
-                if key in self._order:
-                    self._order.remove(key)
+        with self._apply_lock:
+            if gen < self._storage_applied:
+                return
+            self._storage_applied = gen
+            self._alert_meta = meta
+            for it in items:
+                keep.add(it["key"])
+                self._set(it["key"], it["label"], "storage", it["state"], it["reading"], it.get("what_to_do"), now)
+            with self._lock:                                  # the requirement item disappears when the requirement is turned off
+                for key in [k for k in self._items if k.startswith("storage.") and k not in keep]:
+                    self._items.pop(key, None)
+                    if key in self._order:
+                        self._order.remove(key)
 
     # -- alerting and last restart
     def _eval_alerting(self, now):
@@ -1760,6 +1832,10 @@ class HealthMonitor(object):
 
     def system_health(self, now=None):
         now = self.clock() if now is None else now
+        try:
+            self._thread_rows(now)
+        except Exception:      # noqa: BLE001  the page still answers with the rows it has
+            pass
         with self._lock:
             items = [dict(self._items[k]) for k in self._order]
         by_section = {}
@@ -1921,29 +1997,84 @@ def classify_failure(exc):
     return resilience.classify_exception(exc)
 
 
+# Jobs whose lateness and failure the Storage section's result row reports and alerts on; the Background jobs row shows the last run only.
+RESULT_ROW_JOBS = frozenset({"backup"})
+
 READY_MAX_BYTES = 16 << 10
-READY_WORDS = {"path_unit_active": ("active", "stopped", "off", "unknown"), "upgrade_service": ("ok", "failed", "unknown")}
+READY_WORDS = {"path_unit_active": ("active", "stopped", "off", "unknown"), "upgrade_service": ("ok", "failed", "unknown"),
+               "backup_grant": ("none", "written", "remade", "unchanged", "removed", "refused", "not_reconciled", "reload_failed"),
+               "inbox_ok": ("ok", "repaired", "bad", "unknown"), "due_timer": ("active", "stopped", "off", "unknown")}
+READY_STALE_WARN_S = 49 * 3600       # two missed daily runs
+READY_STALE_CRIT_S = 8 * 86400       # the interval root writes into the file (`stale_after_s`)
+READY_FUTURE_S = 300                 # a written_at further ahead than this is not believed
+READY_FIRST_RUN_S = 26 * 3600        # no record this long after this start: the first daily run did not write one
+REQUEST_WAIT_S = 600                 # a request left in the inbox this long was not picked up (design H4)
 
 
-def read_updater_ready():
-    """{path_unit_active, upgrade_service} from root's `updater-ready.json` (a plain file, no link, 16 KB at most), or None. Values that are not
-    one of the fixed words are dropped, so no text from the file reaches a row."""
+def read_updater_ready_full():
+    """root's `updater-ready.json` as {state: ok|absent|unreadable, <fixed-word fields>, written_at (a whole number)}. A plain file, no link, 16 KB
+    at most. Values that are not one of the fixed words are dropped, so no text from the file reaches a row. A file that is there but cannot be read
+    (a link, too big, not JSON, not an object, a time in the future) is `unreadable`, not `absent`."""
     import stat as _stat
     from server.updater import service as _svc
     path = os.path.join(str(_svc.upgrade_dir()), "updater-ready.json")
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return {"state": "absent"}
     except OSError:
-        return None
+        return {"state": "unreadable"}
     try:
         st = os.fstat(fd)
         if not _stat.S_ISREG(st.st_mode) or st.st_size > READY_MAX_BYTES:
-            return None
+            return {"state": "unreadable"}
         doc = json.loads(os.read(fd, READY_MAX_BYTES).decode("utf-8"))
     except (OSError, ValueError):
-        return None
+        return {"state": "unreadable"}
     finally:
         os.close(fd)
     if not isinstance(doc, dict):
+        return {"state": "unreadable"}
+    out = {k: doc[k] for k, words in READY_WORDS.items() if isinstance(doc.get(k), str) and doc[k] in words}
+    w = doc.get("written_at")
+    if isinstance(w, int) and not isinstance(w, bool) and 0 < w <= time.time() + READY_FUTURE_S:
+        out["written_at"] = w
+    elif "written_at" in doc:
+        return {"state": "unreadable"}
+    out["state"] = "ok"
+    return out
+
+
+def read_updater_ready():
+    """The fixed-word fields of the readiness record, or None when the file is absent or cannot be read. Backups read `backup_grant` from this."""
+    full = read_updater_ready_full()
+    if full.get("state") != "ok":
         return None
-    return {k: doc[k] for k, words in READY_WORDS.items() if isinstance(doc.get(k), str) and doc[k] in words}
+    return {k: v for k, v in full.items() if k in READY_WORDS}
+
+
+def oldest_inbox_request(now=None):
+    """(age in seconds, name) of the oldest request file waiting in the updater's inbox, or None when there is none. Reads names and times
+    only, never a file's content, and skips anything that is not a plain file."""
+    import stat as _stat
+    from server.updater import upgrade as _up
+    now = time.time() if now is None else now
+    folder = str(_up.inbox_dir())
+    oldest = None
+    try:
+        with os.scandir(folder) as it:
+            for e in it:
+                if not e.name.endswith(".json") or e.name.startswith("."):
+                    continue
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not _stat.S_ISREG(st.st_mode):
+                    continue
+                age = now - st.st_mtime
+                if oldest is None or age > oldest[0]:
+                    oldest = (age, e.name)
+    except OSError:
+        return None
+    return oldest

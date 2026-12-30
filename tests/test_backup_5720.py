@@ -43,6 +43,8 @@ class Env(object):
         c = sqlite3.connect(self.db)
         c.execute("create table schema_migrations (version integer)")
         c.execute("insert into schema_migrations values (19)")
+        c.execute("create table chain_heads (environment_id text, head_hash text)")
+        c.execute("insert into chain_heads values ('env-1', 'head-1')")
         c.execute("create table t (x)")
         c.executemany("insert into t values (?)", [("row %d" % i,) for i in range(200)])
         c.commit()
@@ -804,7 +806,7 @@ def test_m6_unreadable_or_malformed_state_pauses_backups_and_is_kept_aside(env):
     env.b.set_schedule(True, "02:00", "admin@example.com")
     assert env.b.run_backup("manual")["ok"]
     path = env.b.state_path
-    for label, body in (("garbage", b"{not json"), ("wrong shape", b'["x"]'), ("future schema", b'{"schema": 2}')):
+    for label, body in (("garbage", b"{not json"), ("wrong shape", b'["x"]'), ("wrong field type", b'{"schema": 1, "schedule": []}')):
         with open(path, "wb") as fh:
             fh.write(body)
         env.events.clear()

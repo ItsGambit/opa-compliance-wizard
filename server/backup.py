@@ -59,8 +59,8 @@ NOTICE_CHANNELS = ("webhook", "email")
 CODES_KEEP = 400
 RUN_RETRY_S = 3600
 RETRY_AFTER_S = {1: 3600, 2: 3 * 3600, 3: 7 * 3600}     # after the scheduled run (attempt 1): attempts 2, 3 and 4 at +1 h, +3 h and +7 h (design SW-H3)
-NO_RETRY_REASONS = ("keys_file_refused", "pq_unavailable", "state_unreadable", "destination_grant_refused", "no_checked_key", "paused")
-OWN_ROW_REASONS = ("keys_file_refused", "pq_unavailable", "state_unreadable", "destination_grant_refused", "paused")      # these have a pause row of their own
+NO_RETRY_REASONS = ("keys_file_refused", "pq_unavailable", "state_unreadable", "settings_newer", "destination_grant_refused", "no_checked_key", "paused")
+OWN_ROW_REASONS = ("keys_file_refused", "pq_unavailable", "state_unreadable", "settings_newer", "destination_grant_refused", "paused")      # these have a pause row of their own
 MISSED_AFTER_S = 2 * 86400 + 2 * 3600
 STALL_MIN_S = 2 * 3600           # a backup running longer than max(2 h, 4 x the last good run) is stalled (design SW-H4)
 STALL_FACTOR = 4
@@ -77,7 +77,9 @@ REASONS = {"pq_unavailable": "this server's cryptography library can't make post
            "error": "an unexpected error stopped it", "state_unreadable": "the backup settings file on the server could not be read",
            "secret_unreadable": "the backup check secret could not be read", "running": "a backup was already running", "member_refused": "a file in the backup set is one a restore would refuse",
            "destination_not_writable": "the backup folder isn't writable by the OCW service", "destination_grant_refused": "the backup folder was refused at the last upgrade",
-           "password_unwritable": "the keyring password in this server's settings can't be written into a backup exactly"}
+           "password_unwritable": "the keyring password in this server's settings can't be written into a backup exactly",
+           "heads_unreadable": "the archive's chain heads could not be read from its copy",
+           "settings_newer": "the backup settings were written by a newer version of the application"}
 
 _running = threading.Lock()
 _running_flag = [False]
@@ -126,12 +128,22 @@ def _atomic_write(path, data, mode=0o600):
     tmp = "%s.tmp.%d.%s" % (path, os.getpid(), secrets.token_hex(3))
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+        try:
+            view = memoryview(data)
+            while len(view):                                  # P4 E5: a short write is finished or fails; it is never renamed over the good file
+                n = os.write(fd, view)
+                if n <= 0:
+                    raise OSError(errno.EIO, "short write")
+                view = view[n:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)                                    # a full disk gains no leftover file at every save
+        raise
     dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
     try:
         os.fsync(dfd)
@@ -146,13 +158,14 @@ def _journal_crash(step, exc):
     logging.getLogger("ocw.backup").error("backup failed at step %s: %s errno=%s\n%s", step, type(exc).__name__, getattr(exc, "errno", None), frames)
 
 
-def failure_rows():
+def failure_rows(paused=True):
     """When the backup rows cannot be built (or the object cannot be made at all) the answer is a failure row and a `hold` row, never nothing: an
     open alert is neither confirmed nor cleared by silence (design B3, SW-H5)."""
     row = {"key": "storage.backups.health_failed", "label": "Backups", "state": "warning",
-           "reading": "Backup status could not be read, so the backup rows are hidden.", "what_to_do": "Search Logs for this alert's reference and send it with a support bundle."}
+           "reading": "Backup status could not be read, so the backup rows are hidden.", "what_to_do": "Open View in Logs below and send the newest line's reference with a support bundle.", "logs_filter": "component=scheduler"}
     row.update(backup_alerts.row_alert("health_failed", "rows_raise"))
-    return [row, {"key": "storage.backups.hold", "label": "Backups", "state": "ok", "reading": "", "hold": list(Backups.NON_PAUSE_HOLD) + ["backup_paused|"]}]
+    return [row, {"key": "storage.backups.hold", "label": "Backups", "state": "ok", "reading": "",
+                  "hold": list(Backups.NON_PAUSE_HOLD) + (["backup_paused|"] if paused else [])}]
 
 
 def _lost_line(what, exc):
@@ -287,7 +300,10 @@ class Backups(object):
         return {"schema": 1, "schedule": {"on": False, "time": "02:00"}, "schedule_off": None, "checks": {}, "real_check_codes": {}, "real_checks": {},
                 "keys_seen": {}, "restore_test": None, "last_run": None, "last_success": None, "first_backup_at": None, "notice_off": [],
                 "changes": [], "stop_handled": 0, "manual_runs": [], "state_lost": None, "missed_alerted": None,
-                "retry": None, "running_since": None, "tick_fail": 0, "stall_logged": None, "prune_fail": None, "restored": None, "dest_seen": None}
+                "retry": None, "running_since": None, "tick_fail": 0, "stall_logged": None, "prune_fail": None, "restored": None, "dest_seen": None,
+                "file_latch": None, "last_skip": None}
+
+    BAD_KEEP = 5
 
     def state(self):
         with self._lock:
@@ -297,29 +313,79 @@ class Backups(object):
                     with open(self.state_path, "rb") as fh:
                         raw = fh.read(4 << 20)
                 except FileNotFoundError:
-                    return self._st                      # a first run: the only case that starts from defaults silently
+                    kept = self._newest_bad()
+                    if kept:                             # P4 S-M6: a missing file with a kept `.bad-*` beside it is a lost file, never a first run
+                        self._state_lost("it was lost and a kept copy is beside it", "damaged", move=False, kept=kept)
+                    return self._st                      # otherwise a first run: the only case that starts from defaults silently
                 except OSError as exc:
                     self._state_lost("it could not be read (%s)" % type(exc).__name__, "unreadable")
                     return self._st
                 try:
                     data = json.loads(raw.decode("utf-8"))
-                    if not isinstance(data, dict) or data.get("schema") != 1:
+                    if not isinstance(data, dict) or type(data.get("schema")) is not int:
                         raise ValueError("shape")
                 except ValueError:
                     self._state_lost("it is damaged or not in the form this version writes", "damaged")
                     return self._st
-                self._st.update({k: v for k, v in data.items() if k in self._st})
+                if data["schema"] > 1:
+                    # P4 E7: written by a newer version (a rollback): read for the fields this version knows, never moved, never rewritten
+                    self._no_save = True
+                    self._st["newer_version"] = True
+                elif data["schema"] != 1:
+                    self._state_lost("it is damaged or not in the form this version writes", "damaged")
+                    return self._st
+                known = {k: v for k, v in data.items() if k in self._st}
+                bad = self._bad_shape(known)
+                if bad and not self._st.get("newer_version"):
+                    self._state_lost("it is damaged or not in the form this version writes", "damaged")
+                    return self._st
+                self._st.update({k: v for k, v in known.items() if not (bad and k in bad)})
             return self._st
 
-    def _state_lost(self, why, code="damaged"):
+    def _newest_bad(self):
+        try:
+            names = sorted(n for n in os.listdir(self.ctx.data_dir) if n.startswith(STATE_FILE + ".bad-"))
+        except OSError:
+            return None
+        return names[-1] if names else None
+
+    @staticmethod
+    def _bad_shape(d):
+        """Names of the fields whose value is not the shape this version writes (a hand edit, a bug, a newer version). Types only; values are checked where used."""
+        bad = set()
+        want = {"schedule": dict, "checks": dict, "real_check_codes": dict, "real_checks": dict, "keys_seen": dict, "notice_off": list, "changes": list,
+                "manual_runs": list}
+        for k, t in want.items():
+            if k in d and not isinstance(d[k], t):
+                bad.add(k)
+        sc = d.get("schedule")
+        if isinstance(sc, dict) and (type(sc.get("on")) is not bool or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(sc.get("time", "")))):
+            bad.add("schedule")
+        for k in ("last_run", "last_success", "retry", "running_since", "state_lost", "schedule_off", "restore_test", "restored", "dest_seen", "prune_fail", "file_latch",
+                  "last_skip"):
+            if k in d and d[k] is not None and not isinstance(d[k], dict):
+                bad.add(k)
+        for k in ("changes",):
+            if isinstance(d.get(k), list) and any(not isinstance(c, dict) or not isinstance(c.get("at"), (int, float)) for c in d[k]):
+                bad.add(k)
+        if isinstance(d.get("manual_runs"), list) and any(not isinstance(t, (int, float)) or isinstance(t, bool) for t in d["manual_runs"]):
+            bad.add("manual_runs")
+        for k in ("tick_fail", "stop_handled"):
+            if k in d and (type(d[k]) is not int):
+                bad.add(k)
+        return bad
+
+    def _state_lost(self, why, code="damaged", move=True, kept=None):
         """R1 M6: an unreadable or malformed app state file is never replaced by defaults without a trace. The file is kept aside, backups pause
         (until an administrator turns the schedule on again after checking their keys), health shows an error and one alert goes out."""
-        kept = "%s.bad-%s" % (STATE_FILE, datetime.fromtimestamp(self.ctx.clock(), timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
-        try:
-            os.replace(self.state_path, os.path.join(self.ctx.data_dir, kept))
-        except OSError:
-            kept = None
-            self._no_save = True                         # could not move it aside: never write over it
+        if move:
+            kept = "%s.bad-%s" % (STATE_FILE, datetime.fromtimestamp(self.ctx.clock(), timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+            try:
+                os.replace(self.state_path, os.path.join(self.ctx.data_dir, kept))
+            except OSError:
+                kept = None
+                self._no_save = True                     # could not move it aside: never write over it
+            self._prune_bad()
         self._st["state_lost"] = {"at": _iso(self.ctx.clock()), "kept_as": kept, "why": why, "code": code}
         self.ctx.audit("backup.state_unreadable", {"why": why, "kept_as": kept})
         try:
@@ -327,6 +393,15 @@ class Backups(object):
         except OSError as exc:
             self._log("ERROR", "backup.job_crashed", "The backup settings file could not be saved.", step="save", err=type(exc).__name__,
                       errno=exc.errno if isinstance(exc.errno, int) else None, kind="bug")      # the row says so for as long as this process runs
+
+    def _prune_bad(self):
+        """P4 L3: the newest few kept copies of a lost settings file stay; older ones go (each removal is logged by count in the next clean-up line)."""
+        try:
+            names = sorted(n for n in os.listdir(self.ctx.data_dir) if n.startswith(STATE_FILE + ".bad-"))
+        except OSError:
+            return
+        for n in names[:-self.BAD_KEEP]:
+            _unlink(os.path.join(self.ctx.data_dir, n))
 
     _no_save = False
     _step = "preflight"
@@ -344,13 +419,39 @@ class Backups(object):
         v = self.keys_view_cached
         checked = [k["fingerprint"] for k in (v.keys if v else []) if self.is_checked(k)]
         seen = self.state()["keys_seen"].get("serial")
-        body = {"schema": 1, "written_at": _iso(self.ctx.clock()), "checked": checked, "schedule_on": bool(self.state()["schedule"]["on"]),
-                "serial_seen": seen if type(seen) is int else 0}
+        st = self.state()
+        lr, ls = st.get("last_run"), st.get("last_success")
+        try_word = None
+        if isinstance(lr, dict):
+            try_word = "ok" if lr.get("ok") else ("skipped" if lr.get("skipped") else "failed")
+        reason = lr.get("reason") if isinstance(lr, dict) and not lr.get("ok") and isinstance(lr.get("reason"), str) and re.fullmatch(r"[a-z_]{1,40}", lr["reason"]) else None
+        body = {"schema": 1, "written_at": _iso(self.ctx.clock()), "checked": checked, "schedule_on": bool(st["schedule"]["on"]),
+                "serial_seen": seen if type(seen) is int else 0,
+                # P4 A-M6: for `ocw-updater status` and the nightly patch script: fixed words and times only, nothing a person typed
+                "schedule_time": st["schedule"].get("time"), "running": bool(st.get("running_since")) and is_running(),
+                "last_ok_at": ls.get("at") if isinstance(ls, dict) else None, "last_try": try_word, "last_reason": reason}
         _atomic_write(os.path.join(self.ctx.data_dir, ROOT_STATE_FILE), json.dumps(body, sort_keys=True).encode("utf-8"), mode=0o644)
 
     keys_view_cached = None
-    _file_latch = None
     LATCH_S = 24 * 3600
+
+    @property
+    def _file_latch(self):
+        """The key-file refusal kept until its alert has opened (F-H3), in app state so a restart inside the 24 hours keeps it (P4 S-M6)."""
+        lt = self.state().get("file_latch")
+        if isinstance(lt, dict) and isinstance(lt.get("at"), (int, float)) and isinstance(lt.get("reason"), str):
+            return lt
+        return None
+
+    @_file_latch.setter
+    def _file_latch(self, value):
+        st = self.state()
+        if st.get("file_latch") != value:
+            st["file_latch"] = value
+            try:
+                self.save()
+            except OSError as exc:
+                _lost_line("latch_save", exc)
 
     def check_secret(self):
         """32 random bytes keying the check-code MACs (C2): 0600 in the data folder; made on first use."""
@@ -395,10 +496,13 @@ class Backups(object):
             elif not view.ok and not view.tampered and view.reason != "missing" and self._last_refusal != view.reason:
                 self.ctx.audit("backup.keys_file_refused", {"reason": view.reason})
             if not view.ok and (view.tampered or view.reason != "missing" or (was.get("serial") or 0) > 0):
-                self._file_latch = {"reason": view.reason, "serial": view.serial, "at": self.ctx.clock()}      # kept until the alert has opened (F-H3)
+                cur_latch = self._file_latch
+                if not (cur_latch and cur_latch.get("reason") == view.reason and cur_latch.get("serial") == view.serial):
+                    self._file_latch = {"reason": view.reason, "serial": view.serial, "at": self.ctx.clock()}      # kept until the alert has opened (F-H3)
             fresh_refusal = (not view.ok) and self._last_refusal != view.reason
+            recovered = view.ok and self._last_refusal is not None
             self._last_refusal = None if view.ok else view.reason
-            if fresh_refusal:
+            if fresh_refusal or recovered:
                 self._rows_changed()                     # the edge reaches System health at once (F-H3 a)
             if new_seen != was:
                 st["keys_seen"] = new_seen
@@ -492,6 +596,7 @@ class Backups(object):
     def make_challenge(self, fp, actor_email=None):
         """A new check file for a waiting key: a code encrypted to that key alone. Returns (file name, bytes). Each call replaces the last
         challenge of that key (only a MAC of the code is kept)."""
+        self._require_writable()
         self._limit("challenge", 12, actor_email)
         key = self._key_by_fp(fp)
         if self.is_checked(key):
@@ -514,6 +619,7 @@ class Backups(object):
         return "ocw-key-check-%s.age" % fp[:8], data
 
     def confirm_key(self, fp, code, actor_email=None):
+        self._require_writable()
         self._limit("confirm", 20, actor_email)
         key = self._key_by_fp(fp)
         with self._lock:
@@ -548,6 +654,7 @@ class Backups(object):
         self._event("A10", "Warning", "backup.check_locked", fp[:16], fp=group4(fp[:16]) + "...")
 
     def record_real_check(self, name, fp, code, variant, actor_email=None):
+        self._require_writable()
         self._limit("real", 20, actor_email)
         if variant not in ("full", "quick"):
             raise Refused("Choose Full or Quick.", 400, "bad_variant")
@@ -582,6 +689,7 @@ class Backups(object):
         return {"message": "Checked on %s: the whole backup of %s opened with %s (as you stated)." % (now[:10], _day_of(name), key["label"])}
 
     def record_restore_test(self, date, actor_email=None, via_step_up=False):
+        self._require_writable()
         try:
             d = datetime.strptime(str(date), "%Y-%m-%d").replace(tzinfo=timezone.utc)
         except ValueError:
@@ -599,6 +707,7 @@ class Backups(object):
             raise Refused("on must be true or false.", 400, "invalid")
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(time_text or "02:00")):
             raise Refused("Give the time as HH:MM in UTC.", 400, "invalid")
+        self._require_writable()
         view = self.refresh_keys()
         with self._lock:
             st = self.state()
@@ -607,9 +716,14 @@ class Backups(object):
                     raise Refused("Backups are paused: %s" % view.reason_text, 409, "keys_file_refused")
                 if not self.usable_recipients(view):
                     raise Refused("Scheduled backups need at least one checked backup key. Check a key first.", 409, "no_checked_key")
-                st["schedule"] = {"on": True, "time": time_text or "02:00", "on_at": _iso(self.ctx.clock())}
-                st["schedule_off"] = None
-                st["retry"] = None
+                if st["schedule"]["on"] and not st["state_lost"]:
+                    # P4 C4: a new time with the schedule already on changes only the time. The missed-run clock, a pending retry and every open
+                    # alert stay; they close only on a real good backup.
+                    st["schedule"] = dict(st["schedule"], time=time_text or "02:00")
+                else:
+                    st["schedule"] = {"on": True, "time": time_text or "02:00", "on_at": _iso(self.ctx.clock())}
+                    st["schedule_off"] = None
+                    st["retry"] = None
                 if st["state_lost"]:
                     self.ctx.audit("backup.state_unreadable_acknowledged", {"kept_as": st["state_lost"].get("kept_as")}, actor_email)
                     st["state_lost"] = None
@@ -622,8 +736,15 @@ class Backups(object):
             self.save()
         self._rows_changed()
 
+    def _require_writable(self):
+        """P4 E7: settings written by a newer version are read, never changed here (the file is not rewritten)."""
+        if self.state().get("newer_version"):
+            raise Refused("The backup settings were written by a newer version of the application, so this version does not change them. "
+                          "Run the newer version again to change them.", 409, "settings_newer")
+
     def set_notice(self, channel, on, actor_email=None, via_step_up=False):
         """The "Backup made" notice, per channel (default on). Turning it off removes the off-server record of each backup's sha256 on that channel."""
+        self._require_writable()
         if channel not in NOTICE_CHANNELS or not isinstance(on, bool):
             raise Refused("Give a channel (webhook or email) and on as true or false.", 400, "invalid")
         with self._lock:
@@ -670,14 +791,32 @@ class Backups(object):
         return check_destination(view.destination)
 
     def read_index(self, dest):
-        return read_index(dest)
+        return self._read_idx(dest)
+
+    def _read_idx(self, dest):
+        """read_index plus what the application does when the list had to be rebuilt: one log line, one audit line and the pruning row until a
+        prune has gone through over the rebuilt list (P4 A-M5)."""
+        idx = read_index(dest)
+        n = idx.pop("_rebuilt", None)
+        if n is not None:
+            ev = "backup.index_rebuilt" if "backup.index_rebuilt" in _declared_events() else "backup.prune_failed"
+            self._log("WARN" if ev == "backup.index_rebuilt" else "ERROR", ev, "The list of backups could not be read and was rebuilt from the folder.",
+                      step="index", err="IndexRebuilt", count=n, kind="bug")
+            self.ctx.audit("backup.index_rebuilt", {"entries": n})
+            with self._lock:
+                self.state()["prune_fail"] = {"at": _iso(self.ctx.clock()), "err": "IndexRebuilt"}
+                try:
+                    self.save()
+                except OSError as exc:
+                    _lost_line("index_note_save", exc)
+        return idx
 
     def list_backups(self):
         view = self.keys_view_cached or self.refresh_keys()
         if not view.ok or not view.destination:
             return []
         try:
-            idx = reconcile_index(view.destination, read_index(view.destination))
+            idx = reconcile_index(view.destination, self._read_idx(view.destination))
             missing = set()
             for names in self._undelivered_names().values():
                 missing |= names
@@ -731,8 +870,11 @@ class Backups(object):
         self._log("ERROR", "backup.job_crashed", "The backup job stopped on an unexpected error.", step=self._step, err=type(exc).__name__,
                   errno=getattr(exc, "errno", None) if isinstance(getattr(exc, "errno", None), int) else None, kind="bug")
 
+    _run_mono = None
+    _run_at = None
+
     def run_backup(self, trigger="schedule", actor_email=None, _claimed=False, attempt=1):
-        t0 = time.time()
+        t0 = time.monotonic()
         if not _claimed:
             if not _running.acquire(blocking=False):
                 return {"ok": False, "reason": "running"}
@@ -742,10 +884,11 @@ class Backups(object):
             return {"ok": False, "reason": "running"}
         self._step = "preflight"
         self.last_attempt = self.ctx.clock()
-        mono = time.monotonic()
+        mono = self._run_mono = time.monotonic()      # P4 L1: durations and the stall test use the monotonic clock while this process runs
         cid = "job-backup-%s" % datetime.fromtimestamp(self.ctx.clock(), timezone.utc).strftime("%Y%m%dt%H%M%S").lower()
         with self._lock:
             self.state()["running_since"] = {"at": _iso(self.ctx.clock()), "attempt": attempt, "trigger": trigger}
+            self._run_at = self.state()["running_since"]["at"]
             self.state()["stall_logged"] = None
             self.save()
         self._log("INFO", "job.started", "Job started.", job="backup", trigger=trigger, attempt=attempt, correlation_id=cid)
@@ -819,10 +962,21 @@ class Backups(object):
         with self._lock:
             st = self.state()
             now = self.ctx.clock()
-            st["last_run"] = {"at": _iso(now), "ok": False, "reason": reason, "text": text[:200], "trigger": trigger, "attempt": attempt, "step": step}
+            rec = {"at": _iso(now), "ok": False, "reason": reason, "text": text[:200], "trigger": trigger, "attempt": attempt, "step": step}
+            lr0 = st.get("last_run")
             if skipped:
-                st["last_run"].update(skipped=True, detail=text[:120])
-            if trigger == "schedule" and not skipped:
+                rec.update(skipped=True, detail=text[:120])
+                if isinstance(lr0, dict) and lr0.get("ok") is False and not lr0.get("skipped"):
+                    st["last_skip"] = rec               # P4 C5: a skip never hides the last real failure: the result row and its alert stay open
+                else:
+                    st["last_run"] = rec
+            else:
+                st["last_run"] = rec
+                st["last_skip"] = None
+            if skipped and trigger == "schedule" and attempt > 1 and st["retry"]:
+                r = st["retry"]                        # a retry that finds a sync running is one of the day's attempts: the next is at its planned time
+                r.update(attempt=attempt, next_at=(r["first_at"] + RETRY_AFTER_S[attempt]) if attempt < len(RETRY_AFTER_S) + 1 else None)
+            elif trigger == "schedule" and not skipped:
                 if reason in NO_RETRY_REASONS:
                     st["retry"] = None            # a pause is not retried; the pause row says what is wrong
                 else:
@@ -842,6 +996,8 @@ class Backups(object):
         age_lite.probe()
         if self.state()["state_lost"]:
             raise BackupError("state_unreadable", None, "state")
+        if self.state().get("newer_version"):
+            raise BackupError("settings_newer", None, "state")
         self.check_secret()
         view = self.refresh_keys()
         if not view.ok:
@@ -892,6 +1048,7 @@ class Backups(object):
                 self._add_bytes(tar, members, "backup-check.json", json.dumps(chk, sort_keys=True).encode("utf-8"), created)
                 _sqlite_copy(ctx.db_path, copy)
                 schema_version = _schema_of(copy)
+                heads = _heads_of(copy)             # P4 C2: the heads of the copy that is in the backup, never a later read of the live database
                 self._add_path(tar, members, "archive/audit_store.db", copy, created)
                 os.unlink(copy)
                 if os.path.exists(ctx.audit_log_path):
@@ -905,7 +1062,7 @@ class Backups(object):
                     self._add_path(tar, members, mname, mpath, created)
                 self._add_bytes(tar, members, "settings/restore.env", env_bytes, created)
                 manifest = {"format": 1, "ocw_version": ctx.version, "created_at": _iso(created), "server_name": ctx.server_name,
-                            "schema_version": schema_version, "chain_heads": _safe(ctx.chain_heads), "members": members, "recipient_fingerprints": fps,
+                            "schema_version": schema_version, "chain_heads": heads, "members": members, "recipient_fingerprints": fps,
                             "stanzas": w.stanzas, "not_included": NOT_INCLUDED}
                 self._add_bytes(tar, None, "backup-manifest.json", json.dumps(manifest, sort_keys=True).encode("utf-8"), created)
                 tar.close()
@@ -932,12 +1089,12 @@ class Backups(object):
         entry = {"name": name, "bytes": size, "sha256": digest, "created": _iso(created), "fingerprints": fps, "stanzas": info["stanzas"],
                  "readback_ok": True, "result": "ok"}
         with index_lock(dest):
-            idx = read_index(dest)
+            idx = self._read_idx(dest)
             idx["backups"] = [e for e in idx["backups"] if e["name"] != name] + [entry]
             write_index(dest, idx)
             self._seen_add(dest, name)
         salt = secrets.token_bytes(16)
-        seconds = round(time.time() - t0, 1)
+        seconds = round(time.monotonic() - t0, 1)
         with self._lock:
             st = self.state()
             st["real_check_codes"][name] = {"salt": salt.hex(), "mac": self._mac(salt, code), "attempts": 0}
@@ -965,7 +1122,7 @@ class Backups(object):
         if "all" not in off:
             extra = {"skip": off} if off else {}
             keep = max(KEEP_MIN, min(KEEP_MAX, view.keep)) if view.keep is not None else KEEP_DEFAULT
-            clause = (" Removed %d older backups; keeping the newest %d daily backups." % (removed, keep)) if removed else ""
+            clause = (" Removed %d older %s; keeping the newest %d daily backups." % (removed, "backup" if removed == 1 else "backups", keep)) if removed else ""
             n = len(recipients)
             ctx.notify(backup_alerts.render_event("A1", name=name, size=human(size), n="%d %s" % (n, "key" if n == 1 else "keys"), fps=", ".join(fps), sha=digest,
                                                   removed=clause),
@@ -1019,7 +1176,7 @@ class Backups(object):
         dest = check_destination(view.destination)
         keep = max(KEEP_MIN, min(KEEP_MAX, view.keep))
         with index_lock(dest):
-            idx = read_index(dest)
+            idx = self._read_idx(dest)
             reconcile_index(dest, idx)
             ents = sorted((e for e in idx["backups"] if e.get("on_server", True)), key=lambda e: e["name"], reverse=True)
             good = next((e["name"] for e in ents if e.get("readback_ok")), None)
@@ -1034,16 +1191,32 @@ class Backups(object):
             doomed = [e for e in ents if e["name"] not in points and e["name"] != good and now - (_parse(e["created"]) or now) >= MIN_AGE_PRUNE_S]
             freed = 0
             gone = []
+            failure = None
             for e in doomed:
-                for suffix in ("", ".sha256", ".sig"):
-                    p = os.path.join(dest, e["name"] + suffix)
-                    try:
-                        if not suffix:
-                            freed += os.lstat(p).st_size
-                        os.unlink(p)
-                    except FileNotFoundError:
-                        pass
+                try:
+                    for suffix in ("", ".sha256", ".sig"):
+                        p = os.path.join(dest, e["name"] + suffix)
+                        try:
+                            if not suffix:
+                                freed += os.lstat(p).st_size
+                            os.unlink(p)
+                        except FileNotFoundError:
+                            pass
+                except OSError as exc:
+                    failure = exc                  # one refused removal stops the run; what was already removed is still recorded below
+                    break
                 gone.append(e["name"])
+            if failure is not None and gone:
+                self._seen_remove(dest, gone)        # the lab saw "backups disappeared" 45 s after a failed prune: our own removals are not someone else's (item 13)
+                idx["backups"] = [e for e in idx["backups"] if e["name"] not in gone]
+                write_index(dest, idx)
+                with self._lock:
+                    for n in gone:
+                        self.state()["real_check_codes"].pop(n, None)
+                    self.save()
+                self.ctx.audit("backup.pruned", {"via": "auto", "names": gone, "bytes_freed": freed, "keep": keep, "keep_unit": "days"})
+            if failure is not None:
+                raise failure
             if gone:
                 idx["backups"] = [e for e in idx["backups"] if e["name"] not in gone]
                 self._seen_remove(dest, gone)               # our own pruning is not a deletion by anyone else (A17)
@@ -1095,6 +1268,12 @@ class Backups(object):
             self.ctx.audit("backup.interrupted", {"attempt": rs.get("attempt"), "started_at": rs.get("at")})
             st["running_since"] = None
             self.save()
+        if not is_running():
+            v = self.keys_view_cached
+            dest = v.destination if v is not None and v.ok and isinstance(v.destination, str) and os.path.isdir(v.destination) else None
+            n = _clean_stale(os.path.join(self.ctx.data_dir, WORK_DIR), dest)
+            if n:
+                self._log("INFO", "backup.cleaned", "Leftover backup work files were removed.", count=n)
 
     def _tick(self, now_utc=None):
         """Reads root's file, and starts a backup when one is due: the scheduled run once a day, then up to three retries at +1 h, +3 h and +7 h."""
@@ -1110,7 +1289,7 @@ class Backups(object):
         if st["schedule"]["on"] and not st["schedule"].get("on_at"):
             st["schedule"]["on_at"] = _iso(self.ctx.clock())          # a state from before this field: the clock starts at the first tick after the upgrade
             self.save()
-        if not st["schedule"]["on"] or not view.ok or is_running() or st["state_lost"]:
+        if not st["schedule"]["on"] or not view.ok or is_running() or st["state_lost"] or st.get("newer_version"):
             return False
         now = self.ctx.clock()
         ls = st["last_success"]
@@ -1268,28 +1447,54 @@ class Backups(object):
                 st = self.state()
                 seen = st.get("dest_seen")
                 if not isinstance(seen, dict) or seen.get("dest") != dest or not isinstance(seen.get("names"), list):
-                    st["dest_seen"] = {"dest": dest, "names": sorted(present)}
+                    st["dest_seen"] = {"dest": dest, "names": sorted(present), "reqs": []}
                     self.ctx.audit("backup.deleted_baseline", {"count": len(present)})
                     self.save()
                     return
-                prev = {n for n in seen["names"] if isinstance(n, str)}
+                prev = {n for n in seen["names"] if isinstance(n, str) and NAME_RE.match(n)}       # P4 S-M1: only names of the exact pattern
                 gone = sorted(prev - present)
+                handled = [r for r in (seen.get("reqs") or []) if isinstance(r, str)][-200:]
                 if present == prev:
                     return
-                st["dest_seen"] = {"dest": dest, "names": sorted(present)}
+                st["dest_seen"] = {"dest": dest, "names": sorted(present), "reqs": handled}
                 self.save()
             if not gone:
                 return
-            idx = {e["name"]: e for e in read_index(dest)["backups"]}
+            idx = {e["name"]: e for e in self._read_idx(dest)["backups"]}
             good = sorted((n for n in prev if (idx.get(n) or {}).get("readback_ok")), reverse=True)
             newest_good = good[0] if good else None
         lines = self._root_delete_lines()
         named, budget = set(), 0
+        now_t = self.ctx.clock()
+        results = {}
+        requests = {}
         for rec in (lines or []):
+            req = rec.get("req") if isinstance(rec.get("req"), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", rec["req"]) else None
+            if req is None:
+                continue
+            (results if rec.get("change") == "backup.deleted" else requests)[req] = rec
+        new_handled = []
+        for req, rec in results.items():          # P4 S-M1: only a result line counts, and each request once: it is used up at the check that sees it
+            if req in handled:
+                continue
+            new_handled.append(req)
             names = rec.get("names") if isinstance(rec.get("names"), list) else []
             named |= {n for n in names if isinstance(n, str) and NAME_RE.match(n)}
             if rec.get("names_truncated") is True and type(rec.get("count")) is int and rec["count"] > len(names):
                 budget += rec["count"] - len(names)                   # a long delete line lists 200 names; the rest are matched by count
+        for req, rec in requests.items():         # a request with no result yet covers its names for one hour (the child may be deleting now); then it is not believed
+            if req in results or req in handled:
+                continue
+            at = _parse(rec.get("at"))
+            if at is not None and 0 <= now_t - at < 3600:
+                names = rec.get("names") if isinstance(rec.get("names"), list) else []
+                named |= {n for n in names if isinstance(n, str) and NAME_RE.match(n)}
+        if new_handled:
+            with self._lock:
+                seen2 = self.state().get("dest_seen")
+                if isinstance(seen2, dict):
+                    seen2["reqs"] = (list(seen2.get("reqs") or []) + new_handled)[-200:]
+                    self.save()
         covered = [n for n in gone if n in named]
         rest = [n for n in gone if n not in named]
         if budget and rest:
@@ -1352,7 +1557,7 @@ class Backups(object):
                 "refresh_command": "sudo bash get-ocw.sh --refresh-updater --version %s" % (self.ctx.version or ""),
                 "version": self.ctx.version, "paused": self._paused_view(v), "last_run_info": failure_info(st["last_run"], st["schedule"]["on"]),
                 "blocked": self._blocked(v), "next_at": self._next_at(now),
-                "recent_changes": [{"kind": c["kind"], "at": _iso(c["at"]), "by": _actor(c["by"]), "serial": c.get("serial"),
+                "recent_changes": [{"kind": c["kind"], "at": _iso(c["at"]), "by": _actor(c["by"], True), "serial": c.get("serial"),
                                     "fingerprint_groups": group4(c["fingerprint"][:16]) if c.get("fingerprint") else None, "folder": None,
                                     "from": c.get("from"), "to": c.get("to")}
                                    for c in st["changes"] if now - c["at"] <= CHANGE_SHOW_S][-5:],
@@ -1390,20 +1595,41 @@ class Backups(object):
         return "ok", {"reason": backup_format.printable(doc.get("reason"), 300), "at": doc.get("at"), "code": code}
 
     BLOCKED_HINTS = {
-        "grant": "Backups are paused: the backup folder was refused at the last upgrade (see System health).",
+        "grant": "Backups are paused: the backup folder was refused at the last upgrade (see the red note above).",
+        "marker": "Backups are paused: the upgrade's record about the backup folder can be changed by accounts other than root (see the red note above).",
+        "state": "Backups are paused: the backup settings file was lost or is from a newer version (see the red note above).",
         "updater_old": "Refresh this server's updater first (see Add a backup key).",
         "no_updater": "This server has no updater, so backups can't be managed here.",
         "key_file": "Backups are paused until the key file is fixed (see the red note above).",
         "pq": "Backups are paused until the cryptography library is reinstalled (see the red note above).",
     }
 
+    def _key_file_gone(self, v):
+        return (not v.ok) and v.reason == "missing" and (self.state()["keys_seen"].get("serial") or 0) > 0
+
     def _blocked(self, v):
         """R3 design M1: ONE reason why the controls are unavailable, sent by the server, used for every disabled control and its hint (null when
         nothing blocks)."""
         reason = None
-        if v.ok and self.grant_refusal():
-            return {"reason": "grant", "hint": self.BLOCKED_HINTS["grant"]}
-        if not v.ok:
+        st = self.state()
+        if st["state_lost"] or st.get("newer_version"):
+            reason = "state"                                   # P4 D-H1: Settings says what System health says
+        elif self._key_file_gone(v):
+            reason = "key_file"
+        elif v.ok:
+            kind, _doc = self._read_marker()
+            if kind == "untrusted":
+                reason = "marker"                              # P4 D-M2: its own cause, not "refused at the last upgrade"
+            elif self.grant_refusal():
+                reason = "grant"
+            else:
+                try:
+                    _probe_cached()
+                except age_lite.PQUnavailable:
+                    reason = "pq"
+                except Exception:       # noqa: BLE001
+                    reason = None
+        else:
             ust = self.updater_state()
             if v.reason == "missing" and ust == "old":
                 reason = "updater_old"
@@ -1411,13 +1637,6 @@ class Backups(object):
                 reason = "no_updater"
             elif v.reason != "missing":
                 reason = "key_file"
-        else:
-            try:
-                age_lite.probe()
-            except age_lite.PQUnavailable:
-                reason = "pq"
-            except Exception:       # noqa: BLE001
-                reason = None
         return {"reason": reason, "hint": self.BLOCKED_HINTS[reason]} if reason else None
 
     def _next_at(self, now):
@@ -1443,18 +1662,38 @@ class Backups(object):
             return None
 
     def _paused_view(self, v):
+        """The red note on Settings > Backups: the same cause and fix System health shows, for every pause (P4 D-H1, D-M1, D-M2; the approved pause pattern)."""
+        st = self.state()
+        if st.get("newer_version"):
+            return {"reading": "The backup settings file was written by a newer version of the application. Backups are paused until that version is back.",
+                    "todo": "Nothing was changed or moved. Run that version again; this version reads the file and does not rewrite it.", "command": None}
+        if st["state_lost"]:
+            sl = st["state_lost"]
+            return {"reading": "The backup settings file on the server %s. Backups are paused. It was kept%s." % (sl.get("why"), (" as " + sl["kept_as"]) if sl.get("kept_as") else " where it is"),
+                    "todo": STATE_LOST_TODO, "command": None}
+        if self._key_file_gone(v):
+            reading, todo, command = paused_info(v)
+            return {"reading": "The backup key file that was there is gone. Backups are paused.", "todo": todo, "command": command}
         if not v.ok and v.reason != "missing":
             reading, todo, command = paused_info(v)
-        else:
-            try:
-                age_lite.probe()
-                return None
-            except age_lite.PQUnavailable:
-                reading, todo, command = pq_pause(self.ctx.version, self._app_dir(), self._account())
-            except Exception:       # noqa: BLE001
-                return None
-            if not v.ok:
-                return None
+            return {"reading": reading, "todo": todo, "command": command}
+        if not v.ok:
+            return None
+        kind, _doc = self._read_marker()
+        if kind == "untrusted":
+            return {"reading": "The upgrade's record about the backup folder can be changed by accounts other than root. Backups are paused.", "todo": MARKER_TODO, "command": None}
+        gr = self.grant_refusal()
+        if gr:
+            code = gr.get("code") if gr.get("code") in backup_alerts.GRANT_REASON_WORDS else "unknown"
+            words = backup_alerts.GRANT_REASON_WORDS.get(code, backup_alerts.GRANT_UNKNOWN_WORDS)
+            return {"reading": grant_reading(words), "todo": FAIL_TODO["destination_grant_refused"], "command": None}
+        try:
+            _probe_cached()
+            return None
+        except age_lite.PQUnavailable:
+            reading, todo, command = pq_pause(self.ctx.version, self._app_dir(), self._account())
+        except Exception:       # noqa: BLE001
+            return None
         return {"reading": reading, "todo": todo, "command": command}
 
     def _full_check_due(self, now):
@@ -1476,15 +1715,26 @@ class Backups(object):
         if not isinstance(lr, dict) or lr.get("ok") is not False or lr.get("skipped"):
             return None
         code = lr.get("reason")
-        return "The last backup failed: %s. %s" % (REASONS.get(code) or "an unexpected error stopped it",
-                                                    backup_alerts.FAIL_TODO_SHORT.get(code, backup_alerts.FAIL_TODO_SHORT_DEFAULT))
+        return "The last backup failed: %s. %s" % (REASONS.get(code) or "an unexpected error stopped it", fail_sentence(code))
 
-    def health_items(self):
+    def bell_info(self):
+        """For the bell (P4 D-H2): {"text", "kind": "backup_failed", "since"} while the last backup run failed, else None. `since` is the failure time, which
+        does not change between polls, so Mark all as read holds until the next good backup."""
+        text = self.bell_message()
+        if not text:
+            return None
+        return {"text": text, "kind": "backup_failed", "since": self.state()["last_run"].get("at")}
+
+    SERVICE_UNIT = "opa-compliance-wizard"
+    LOGS_FILTER = "component=scheduler"
+
+    def health_items(self, ready=None):
         """The Backups rows for System health's Storage section (spec 6.1). Reads cached state only; nothing probes or writes.
+        `ready` is the updater's readiness record as the application read it (a dict) or None; the one field used is `backup_grant`.
         When the rows cannot be built the answer is a failure row and a `hold` row, never a missing row: an open alert is neither confirmed nor
         cleared by silence (design B3, SW-H5)."""
         try:
-            return self._health_items_inner()
+            return self._health_items_inner(ready)
         except Exception as exc:      # noqa: BLE001
             self._log("ERROR", "backup.rows_failed", "The backup health rows could not be built.", step="health_rows", err=type(exc).__name__,
                       errno=exc.errno if isinstance(getattr(exc, "errno", None), int) else None, kind="bug")
@@ -1492,41 +1742,94 @@ class Backups(object):
 
     def _file_alert(self, reason):
         code = reason if reason in backup_keys.REASON_WORDS else "unknown"
-        aid = "A9rollback" if code in ("serial_rollback", "set_changed_same_serial") else "A9"
+        aid = "A9rollback" if code == "serial_rollback" else "A9"
+        if code == "set_changed_same_serial" and "A9changed" in backup_alerts.STATES:
+            aid = "A9changed"                        # P4 U-M2: its own words when the alert table has them
+        elif code == "set_changed_same_serial":
+            aid = "A9rollback"
         return backup_alerts.row_alert("file", aid, reason_code=code, words=backup_keys.refusal_words(code))
 
-    def _hold_row(self):
-        return {"key": "storage.backups.hold", "label": "Backups", "state": "ok", "reading": "", "hold": list(self.NON_PAUSE_HOLD)}
+    @staticmethod
+    def pause_other_prefixes():
+        """The alert keys of every pause row except the key-file row, taken from the one condition table (P4 C7)."""
+        return tuple("backup_paused|%s" % t for t in backup_alerts._PAUSED if t != "file")
 
-    def _health_items_inner(self):
+    def _hold_row(self, other_pauses=False):
+        hold = list(self.NON_PAUSE_HOLD) + (list(self.pause_other_prefixes()) if other_pauses else [])
+        return {"key": "storage.backups.hold", "label": "Backups", "state": "ok", "reading": "", "hold": hold}
+
+    ROW_LABELS = {"setup": "Backups", "state": "Backup settings file", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup",
+                  "failed": "Last backup", "waiting": "Backup key check", "missed": "Backup schedule", "result": "Last backup", "result_close": "Last backup",
+                  "tick_failing": "Backup schedule check", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "no_notice": "Backup notice",
+                  "one_key": "Backup keys", "changed": "Backup keys changed", "keep_lowered": "Backups kept", "schedule_never": "Backup schedule",
+                  "stale": "Backup schedule", "skipped": "Last scheduled start", "staging": "Restore staging folder", "destination": "Backup folder",
+                  "real_check": "Backup read check", "restore_test": "Restore test", "marker_untrusted": "Backup folder record", "grant_unchecked": "Backup folder",
+                  "space": "Backup folder", "pause_unknown": "Backups", "health_failed": "Backups", "prune_failed": "Backup pruning"}
+
+    def _health_items_inner(self, ready=None):
         v = self.keys_view_cached or self.refresh_keys()
         st = self.state()
         now = self.ctx.clock()
         K = "storage.backups"
         out = []
         self._closer = None
+        self._file_closer = None
 
         def add(key, state, reading, todo=None, **extra):
             head = key.split(".")[0]
-            label = {"setup": "Backups", "state": "Backup settings file", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup", "failed": "Last backup", "waiting": "Backup key check",
-                     "missed": "Backup schedule", "result": "Last backup", "result_close": "Last backup", "tick_failing": "Backup schedule check", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "no_notice": "Backup notice", "one_key": "Backup keys", "changed": "Backup keys changed",
-                     "keep_lowered": "Backups kept", "schedule_never": "Backup schedule", "stale": "Backup schedule", "skipped": "Last scheduled start", "staging": "Restore staging folder", "destination": "Backup folder", "real_check": "Backup read check", "restore_test": "Restore test"}.get(head, "Backups")
-            row = {"key": "%s.%s" % (K, key), "label": label, "state": state, "reading": reading, "what_to_do": todo}
+            row = {"key": "%s.%s" % (K, key), "label": self.ROW_LABELS.get(head, "Backups"), "state": state, "reading": reading, "what_to_do": todo}
             row.update(extra)
             if key.startswith(backup_alerts.PAGE_ONLY_PREFIXES) or key in backup_alerts.NO_ALERT_TAILS:
                 row["alert"] = False                      # the page shows it; the alert path never sees it (design SW-H1)
             out.append(row)
+        # Every pause row is built first, in a step of its own (P4 M7): a failure in any later row never hides one of them.
+        try:
+            stop, gr = self._pause_rows(add, out, v, st, now)
+        except Exception as exc:      # noqa: BLE001  the pause rows are never silently missing (design F-H3)
+            self._log("ERROR", "backup.rows_failed", "The backup pause rows could not be built.", step="pause_rows", err=type(exc).__name__, kind="bug")
+            self._pause_unknown(add, out, "The backup pause state could not be read, so the pause rows are not shown.")
+            stop, gr = False, None
+        if stop:
+            return out
+        try:
+            self._other_rows(add, out, v, st, now, gr, ready)
+        except Exception as exc:      # noqa: BLE001  the pause rows above stay; this part says it failed and holds its own alerts
+            self._log("ERROR", "backup.rows_failed", "The backup health rows could not be built.", step="health_rows", err=type(exc).__name__,
+                      errno=exc.errno if isinstance(getattr(exc, "errno", None), int) else None, kind="bug")
+            out[:] = [r for r in out if not r.get("hold") and r["key"] not in ("storage.backups.health_failed",)]
+            out.extend(failure_rows(paused=False))
+        return out
+
+    def _pause_unknown(self, add, out, reading):
+        if any(r.get("key") == "storage.backups.pause_unknown" for r in out):
+            return
+        add("pause_unknown", "critical", reading, "Open View in Logs below and send the newest line's reference with a support bundle.",
+            logs_filter=self.LOGS_FILTER, **backup_alerts.row_alert("pause_unknown", "pause_unknown"))
+
+    def _pause_rows(self, add, out, v, st, now):
+        """(stop, grant refusal or None). `stop` is True when the key file is refused: no other row is built then, and the hold row keeps the other
+        pause alerts open (P4 C7)."""
+        if st.get("newer_version"):
+            fields = {}
+            ident = backup_alerts.identity("state", "newer")
+            if ident:
+                cond, key, mode, caps = ident
+                fields = {"alert": True, "alert_what": "Backups are paused: the backup settings file was written by a newer OCW version.",
+                          "alert_todo": "Nothing was changed or moved. Run that version again; backups resume when it can read the file.",
+                          "clear_text": "Backups are no longer paused: the backup settings file can be read by this version.", "alert_cond": cond, "alert_key": key,
+                          "alert_mode": mode, "caps": caps, "reason_code": "newer"}
+            add("state", "critical", "The backup settings file was written by a newer version of the application. Backups are paused until that version is back.",
+                "Nothing was changed or moved. Run that version again; this version reads the file and does not rewrite it.", **fields)
         if st["state_lost"]:
             sl = st["state_lost"]
             code = sl.get("code") if sl.get("code") in backup_alerts.STATE_LOST_WORDS else "damaged"
             add("state", "critical", "The backup settings file on the server %s. Backups are paused. It was kept%s." % (sl.get("why"), (" as " + sl["kept_as"]) if sl.get("kept_as") else " where it is"),
-                "Check the kept file, then turn scheduled backups on again in Settings > Backups after checking your keys.",
-                **backup_alerts.row_alert("state", "A19", reason_code=code, words=backup_alerts.STATE_LOST_WORDS[code]))
+                STATE_LOST_TODO, **backup_alerts.row_alert("state", "A19", reason_code=code, words=backup_alerts.STATE_LOST_WORDS[code]))
         if not v.ok:
             if v.reason == "missing" and (st["keys_seen"].get("serial") or 0) > 0:
                 reading, todo, command = paused_info(v)               # the file was there and is gone: a pause, not "not set up"
                 add("file", "critical", "The backup key file that was there is gone. Backups are paused.", todo + (("\n" + command) if command else ""), **self._file_alert("missing"))
-                out.append(self._hold_row())
+                out.append(self._hold_row(other_pauses=True))
             elif v.reason == "missing":
                 if self.updater_state() == "old":
                     add("setup", "off", "This server's updater hasn't refreshed its own files yet, so it can't manage backup keys.",
@@ -1536,8 +1839,8 @@ class Backups(object):
             else:
                 reading, todo, command = paused_info(v)
                 add("file", "critical", reading, todo + (("\n" + command) if command else ""), **self._file_alert(v.reason))
-                out.append(self._hold_row())          # the other rows were not built: their open alerts stay as they are (design SW-H5)
-            return out
+                out.append(self._hold_row(other_pauses=True))          # the other rows were not built: their open alerts stay as they are (design SW-H5, P4 C7)
+            return True, None
         if self._file_latch:                       # the key file is accepted now, but its refusal has not reached an alert yet
             lt = self._file_latch
             key = "backup_paused|file|%s" % (lt["reason"] if lt["reason"] in backup_keys.REASON_WORDS else "unknown")
@@ -1552,20 +1855,46 @@ class Backups(object):
                 late = types.SimpleNamespace(reason=lt["reason"], reason_text="The backup key file %s." % backup_keys.refusal_words(lt["reason"]))
                 reading, todo, command = paused_info(late)
                 add("file", "critical", reading + " It is accepted again now.", todo + (("\n" + command) if command else ""), **self._file_alert(lt["reason"]))
+        if not self._file_latch:
+            # the key file is accepted: it closes an open key-file pause alert (whatever its reason code) in the same pass, with A9's own clear text
+            self._file_closer = ({"key": "storage.backups.file_close", "label": "Backup key file", "state": "ok", "reading": "",
+                        "close_key": backup_alerts.identity("file", "x")[1].rsplit("|", 1)[0] + "|",
+                        "close_text": backup_alerts.render("A9", words="", version=getattr(v, "serial", None) or "")[2]})
         try:
-            age_lite.probe()
+            _probe_cached()
         except age_lite.PQUnavailable:
             pr = pq_pause(self.ctx.version, self._app_dir(), self._account())
             add("pq", "critical", pr[0], pr[1], **backup_alerts.row_alert("pq", "A25"))
+        except Exception as exc:      # noqa: BLE001  the check itself broke: a pause row, never silence (P4 M7)
+            self._log("ERROR", "backup.rows_failed", "The encryption check could not run.", step="probe", err=type(exc).__name__, kind="bug")
+            self._pause_unknown(add, out, "The encryption check could not run, so backups are paused.")
+        marker, gr = None, None
+        try:
+            marker, _doc = self._read_marker()
+            gr = self.grant_refusal()
+        except Exception as exc:      # noqa: BLE001
+            self._log("ERROR", "backup.rows_failed", "The backup pause rows could not be built.", step="pause_rows", err=type(exc).__name__, kind="bug")
+            self._pause_unknown(add, out, "The backup pause state could not be read, so the pause rows are not shown.")
+        if marker == "untrusted":
+            add("marker_untrusted", "critical", "The upgrade's record about the backup folder can be changed by accounts other than root. Backups are paused.",
+                MARKER_TODO, **backup_alerts.row_alert("marker_untrusted", "marker_untrusted"))
+        elif gr:
+            code = gr.get("code") if gr.get("code") in backup_alerts.GRANT_REASON_WORDS else "unknown"
+            words = backup_alerts.GRANT_REASON_WORDS.get(code, backup_alerts.GRANT_UNKNOWN_WORDS)
+            add("destination.grant", "critical", grant_reading(words), FAIL_TODO["destination_grant_refused"],
+                **backup_alerts.row_alert("destination.grant", "A13", reason_code=code, words=words))
+        return False, gr
+
+    def _other_rows(self, add, out, v, st, now, gr, ready):
         usable = [k for k in v.keys if k["usable"]]
         checked = [k for k in usable if self.is_checked(k)]
         waiting = [k for k in usable if not self.is_checked(k)]
         if not v.keys:
             add("setup", "off", "Not set up. Backup keys are added on the server.", "Open Settings > Backups: it shows the command to run on the server.")
-            return out
+            return
         ls, lr = st["last_success"], st["last_run"]
-        fi = failure_info(lr, st["schedule"]["on"])
-        self._result_rows(add, v, st, now, ls, lr, fi, checked)
+        fi = failure_info(lr, st["schedule"]["on"], for_health=True)
+        self._result_rows(add, v, st, now, ls, lr, fi, checked, gr)
         if fi and fi["kind"] == "skipped":
             add("skipped", "ok", fi["reading"])
         if checked and not st["schedule"]["on"] and not st["schedule_off"]:
@@ -1593,23 +1922,13 @@ class Backups(object):
                 so = st["schedule_off"]
                 add("schedule_off", "warning", "Scheduled backups are off (turned off by %s on %s). The kept backups stay." % (_actor(so["by"]), _health_time(so["at"])),
                     "Turn the schedule on in Settings > Backups.", **backup_alerts.row_alert("schedule_off", "A5"))
-        try:
-            marker, gr = self._read_marker()
-            if marker == "untrusted":
-                add("marker_untrusted", "critical", "The upgrade's record about the backup folder can be changed by accounts other than root. Backups are paused.",
-                    "Run sudo ocw-updater status on the server; the next upgrade rewrites the record.", **backup_alerts.row_alert("marker_untrusted", "marker_untrusted"))
-            gr = self.grant_refusal()
-        except Exception as exc:      # noqa: BLE001  the pause rows are never silently missing (design F-H3)
-            self._log("ERROR", "backup.rows_failed", "The backup pause rows could not be built.", step="pause_rows", err=type(exc).__name__, kind="bug")
-            add("pause_unknown", "critical", "The backup pause state could not be read, so the pause rows are not shown.", "Search Logs for this alert's reference and send it with a support bundle.",
-                **backup_alerts.row_alert("pause_unknown", "pause_unknown"))
-            gr = None
-        if gr and gr.get("untrusted"):
-            pass                                    # its own row above
-        elif gr:
-            code = gr.get("code") if gr.get("code") in backup_alerts.GRANT_REASON_WORDS else "unknown"
-            add("destination.grant", "critical", "The backup folder was refused at the last upgrade: %s Backups are paused." % (gr["reason"].rstrip(".") + "."), FAIL_TODO["destination_grant_refused"],
-                **backup_alerts.row_alert("destination.grant", "A13", reason_code=code, words=backup_alerts.GRANT_REASON_WORDS.get(code, backup_alerts.GRANT_UNKNOWN_WORDS)))
+        else:
+            # An administrator's action is not a flap: the schedule-off alert clears in the pass that sees the schedule on, not after the 10-minute
+            # hold that conditions the server measures (folder, disk) wait out.
+            out.append({"key": "storage.backups.schedule_off_close", "label": "Backups", "state": "ok", "reading": "",
+                        "close_key": backup_alerts.identity("schedule_off")[1], "close_text": backup_alerts.render("A5")[2]})
+        if gr:
+            pass                                    # its own pause row was built first
         elif self._dest_err is not None and v.destination and v.ok:
             word = self._errno_word(self._dest_err)
             add("destination.unknown", "warning", "The backup folder could not be checked (%s)." % word,
@@ -1618,6 +1937,10 @@ class Backups(object):
         elif v.destination and v.ok and os.path.isdir(v.destination) and not folder_writable(v.destination):
             add("destination.readonly", "warning", "The backup folder isn't writable by the OCW service, so backups to it fail.", FAIL_TODO["destination_not_writable"],
                 **backup_alerts.row_alert("destination.readonly", "A12"))
+        grant_word = ready.get("backup_grant") if isinstance(ready, dict) else None
+        if grant_word in ("not_reconciled", "reload_failed") and v.destination and v.ok and not gr:
+            add("grant_unchecked", "warning", *_state_text("A14"), **backup_alerts.row_alert("grant_unchecked", "A14"))
+        self._space_row(add, v)
         rs = st.get("restored")
         if rs and not rs.get("a15_sent") and not self.ctx.channels():
             add("restored_no_channel", "warning", "Restored from a backup: alert channels are not set up on this server.",
@@ -1637,33 +1960,56 @@ class Backups(object):
             ver = "key file version %s" % c["serial"]
             check = "If you didn't expect this, check the key history on the server:\nsudo ocw-updater backup-key list"
             if c["kind"] == "added":
-                add("changed.added.%s" % int(c["at"]), "warning", "Backup key added on the server by %s on %s (%s): %s..." % (_actor(c["by"]), when, ver, group4(c["fingerprint"][:16])), check)
+                add("changed.added.%s" % int(c["at"]), "warning", "Backup key added on the server by %s on %s (%s): %s..." % (_actor(c["by"], True), when, ver, group4(c["fingerprint"][:16])), check)
             elif c["kind"] == "removed":
-                add("changed.removed.%s" % int(c["at"]), "warning", "Backup key removed on the server by %s on %s (%s): %s..." % (_actor(c["by"]), when, ver, group4(c["fingerprint"][:16])), check)
+                add("changed.removed.%s" % int(c["at"]), "warning", "Backup key removed on the server by %s on %s (%s): %s..." % (_actor(c["by"], True), when, ver, group4(c["fingerprint"][:16])), check)
             elif c["kind"] == "folder":
-                add("changed.folder.%s" % int(c["at"]), "warning", "Backup folder changed on the server by %s on %s (%s)." % (_actor(c["by"]), when, ver), check)
+                add("changed.folder.%s" % int(c["at"]), "warning", "Backup folder changed on the server by %s on %s (%s)." % (_actor(c["by"], True), when, ver), check)
             elif c["kind"] == "keep_lowered":
                 add("keep_lowered.%s" % int(c["at"]), "warning", "The number of kept backups was lowered on the server from the newest %d to the newest %d daily backups on %s." % (c["from"], c["to"], when), check)
         if st.get("prune_fail"):
-            add("prune_failed", "warning", "Older backups could not be removed at the last run, so the backup folder keeps growing.",
-                "Search Logs for this alert's reference, then check the folder's permissions on the server.", **backup_alerts.row_alert("prune_failed", "A18"))
+            if (st["prune_fail"] or {}).get("err") == "IndexRebuilt":
+                add("prune_failed", "warning", "The list of backups could not be read and was rebuilt from the folder. Older backups are removed again after the next good backup.",
+                    "Check the backup folder's permissions on the server, then choose Back up now.", logs_filter=self.LOGS_FILTER, **backup_alerts.row_alert("prune_failed", "A18"))
+            else:
+                add("prune_failed", "warning", "Older backups could not be removed at the last run, so the backup folder keeps growing.",
+                    "Open View in Logs below and send the newest line's reference with a support bundle, then check the folder's permissions on the server.",
+                    logs_filter=self.LOGS_FILTER, **backup_alerts.row_alert("prune_failed", "A18"))
         for ch, k in sorted(self._undelivered_by_channel().items()):
             label = ch.capitalize()
-            add("records_undelivered.%s" % ch, "warning", "%d backups have no sha256 record on %s: the messages expired before delivery." % (k, label),
+            add("records_undelivered.%s" % ch, "warning", backup_alerts.one_form("%d backups have no sha256 record on %s: the messages expired before delivery." % (k, label), k),
                 "Check the channel in Settings > Alerting, then compare the list in Settings > Backups.",
                 **backup_alerts.row_alert("records_undelivered.%s" % ch, "A22", count=k, channel=label))
         if int(st.get("tick_fail") or 0) >= 3:
             add("tick_failing", "warning", "The backup schedule check has failed %d times in a row." % int(st["tick_fail"]),
-                "Search Logs for this check's reference and send it with a support bundle.", **backup_alerts.row_alert("tick_failing", "A23"))
+                "Open View in Logs below and send the newest line's reference with a support bundle.", logs_filter=self.LOGS_FILTER,
+                **backup_alerts.row_alert("tick_failing", "A23"))
         if self._full_check_due(now):
             add("real_check", "warning", "No one has opened a whole recent backup to check it for 180 days.", "Check that a real backup opens (Settings > Backups).")
         rt = st["restore_test"]
         base = _parse(rt["at"] + "T00:00:00Z") if rt else _parse(st["first_backup_at"])
         if ls and base and now - base > RESTORE_TEST_DAYS * 86400:
-            add("restore_test", "warning", "No restore test recorded for 12 months.", "Run the restore drill in the lab and record it.")
+            add("restore_test", "warning", "No restore test recorded for 12 months.", "Run the restore drill on a spare server, then record it in Settings > Backups.")
         if self._closer:
             out.append(self._closer)
-        return out
+        if self._file_closer:
+            out.append(self._file_closer)
+
+    SPACE_WARN_BELOW = 3             # backups that still fit in the folder's free space before the row warns
+
+    def _space_row(self, add, v):
+        """P4 A-M11: how many more backups fit in the backup folder's free space, from the last good backup's size. Warns below 3, before a backup fails for space."""
+        ls = self.state().get("last_success")
+        if not (v.ok and isinstance(v.destination, str) and isinstance(ls, dict) and type(ls.get("bytes")) is int and ls["bytes"] > 0):
+            return
+        try:
+            free = shutil.disk_usage(v.destination).free
+        except OSError:
+            return
+        fit = int(free // ls["bytes"])
+        if fit < self.SPACE_WARN_BELOW:
+            add("space", "warning", "The backup folder has room for about %d more %s (%s free, the last backup was %s)." % (fit, "backup" if fit == 1 else "backups", human(free), human(ls["bytes"])),
+                "Free space in the backup folder, or lower how many are kept on the server:\nsudo ocw-updater backup keep <N>")
 
     def _undelivered_names(self):
         """{channel: set of backup names} whose "Backup made" record never reached the channel (expired or refused), from the alert manager."""
@@ -1688,7 +2034,7 @@ class Backups(object):
             return {}
         return {ch: len(v & names) for ch, v in by.items() if v & names}
 
-    def _result_rows(self, add, v, st, now, ls, lr, fi, checked):
+    def _result_rows(self, add, v, st, now, ls, lr, fi, checked, gr=None):
         """The one result row (design SW-H2): failed, missed, never finished or stalled, one alert that escalates; and the closer that gives its clear
         text from the facts of this build (a newer last success, or the schedule turned off). Page wording is unchanged; the channel text is fixed."""
         on = st["schedule"]["on"]
@@ -1700,8 +2046,9 @@ class Backups(object):
         stalled, minutes = False, 0
         if is_running() and rs and _parse(rs.get("at")):
             limit = max(STALL_MIN_S, STALL_FACTOR * float((ls or {}).get("seconds") or 0))
-            if now - _parse(rs["at"]) > limit:
-                stalled, minutes = True, int((now - _parse(rs["at"])) // 60)
+            elapsed = (time.monotonic() - self._run_mono) if (self._run_mono and self._run_at == rs.get("at")) else now - _parse(rs["at"])
+            if elapsed > limit:
+                stalled, minutes = True, int(elapsed // 60)
                 if st.get("stall_logged") != rs["at"]:
                     st["stall_logged"] = rs["at"]
                     self._log("WARN", "backup.stalled", "A backup has been running far longer than usual.", started_at=str(rs["at"])[:20], minutes=minutes)
@@ -1713,18 +2060,20 @@ class Backups(object):
         last_txt = backup_alerts.alert_time(ls["at"]) if ls else "none yet"
         alert = on                                                  # a stalled, late or never-finished run is a scheduled backup's fault
         if stalled:
-            add("result", "warning", "A backup has been running since %s, much longer than usual (%d minutes). Upgrades and evidence builds wait for it." % (_health_time(rs["at"]), minutes),
-                "Check the disk under the backup folder, then restart the service.",
-                **(backup_alerts.row_alert("result", "A21", time=backup_alerts.alert_time(rs["at"]), minutes=minutes) if alert else {}))
+            vals = dict(time=backup_alerts.alert_time(rs["at"]), minutes=minutes)       # one reading and one next step on the page and in the alert (P4 P-M12)
+            rd, td = _state_text("A21", **vals)
+            add("result", "warning", rd, td, **(backup_alerts.row_alert("result", "A21", **vals) if alert else {}))
             return
         if late:
             last_try = reason if failed else "no try has failed"
             if ls:
-                add("result", "critical", "No backup has finished in the last 2 scheduled runs.%s" % ((" " + fi["reading"]) if failed else ""), "Open the last failure, or run Back up now.",
-                    **backup_alerts.row_alert("result", "A3", last=last_txt, reason=last_try))
+                vals = dict(last=last_txt, reason=last_try)
+                rd, td = _state_text("A3", **vals)
+                add("result", "critical", rd, td, **backup_alerts.row_alert("result", "A3", **vals))
             else:
-                add("result", "critical", "Scheduled backups have been on since %s, but no backup has finished yet.%s" % (_health_time(st["schedule"].get("on_at")), (" " + fi["reading"]) if failed else ""),
-                    "Open the last failure, or run Back up now.", **backup_alerts.row_alert("result", "A4", time=backup_alerts.alert_time(st["schedule"].get("on_at"))))
+                vals = dict(time=backup_alerts.alert_time(st["schedule"].get("on_at")))
+                rd, td = _state_text("A4", **vals)
+                add("result", "critical", rd, td, **backup_alerts.row_alert("result", "A4", **vals))
             return
         if failed:
             prev = (" The previous one is from %s." % _health_time(ls["at"])) if ls else ""
@@ -1738,11 +2087,12 @@ class Backups(object):
             if code not in OWN_ROW_REASONS:               # a pause has its own row and alert; a failed Back up now alerts too (design O2)
                 fields = backup_alerts.row_alert("result", "A2", time=backup_alerts.alert_time(lr.get("at")), reason=reason, last=last_txt, next=nxt,
                                                  todo=backup_alerts.FAIL_TODO_SHORT.get(code, backup_alerts.FAIL_TODO_SHORT_DEFAULT))
-            add("result", "warning", fi["reading"] + prev, fi["todo"], **fields)
+            todo = SEE_PAUSE_ROW["destination_grant_refused"] if (code == "destination_grant_refused" and gr) else fi["todo"]      # the fix is shown once, on the pause row
+            add("result", "warning", fi["reading"] + prev, todo, **fields)
             return
         # healthy: the closer carries the clear text for an open result alert
-        if not on:
-            close = backup_alerts.render("A3close")[0]
+        if not on and (not ls or ls_t is None or now - ls_t > MISSED_AFTER_S):
+            close = backup_alerts.render("A3close")[0]       # turned off, and no recent good backup explains the close
         elif ls:
             close = backup_alerts.render("A2", time=backup_alerts.alert_time(ls["at"]), reason="", last="", next="", todo="")[2]
         else:
@@ -1801,10 +2151,12 @@ def _day_of(name):
     return "%s-%s-%s" % m.groups() if m else name
 
 
-def _actor(by):
+def _actor(by, here=False):
     """Who did it, for System health and the diagnostics file (R3 design M8): a `cli:<login>` actor is an operating-system login on the server, which the
     diagnostics redactor does not know, so it is never shown; the page says what the person did instead."""
     by = str(by or "")
+    if here:                                                  # the sentence already says "on the server"
+        return "an administrator"
     return "an administrator on the server" if by.startswith("cli:") or not by else "an administrator"        # R4 R3-M2: never a name or an address on Health, in Copy summary or in diagnostics
 
 
@@ -1833,25 +2185,59 @@ def pq_pause(version, app_dir=None, account=None):
             "then apply the version it names (see Upgrading in the hosting guide). If no newer release exists, restore the application folder from your own backup.", None)
 
 
+SERVICE_UNIT = "opa-compliance-wizard"
+_RESTART = "sudo systemctl restart %s" % SERVICE_UNIT
+# One sentence first (the bell shows only that line), then the commands, each on a line of its own (they render as copyable code, never inside prose).
 FAIL_TODO = {
-    "no_space": "Free space in the backup folder, or lower how many are kept on the server (sudo ocw-updater backup keep N), then choose Back up now.",
-    "destination": "Check the backup folder on the server with:\nsudo ocw-updater backup-key list",
-    "destination_not_writable": "Run this on the server with the same folder again, then restart the service (it takes about a minute to answer again on a large archive):\nsudo ocw-updater backup-destination set <folder>",
-    "destination_grant_refused": "The backup folder no longer passes the rules for a folder the service is allowed to write to (see System health for why). Choose another folder with:\nsudo ocw-updater backup-destination set <folder>",
+    "no_space": "Free space in the backup folder or lower the number kept, then choose Back up now in Settings > Backups.\nTo lower it on the server:\nsudo ocw-updater backup keep <N>",
+    "destination": "Check the backup folder on the server, then choose Back up now.\nsudo ocw-updater backup-key list",
+    "destination_not_writable": "Set the same folder again on the server, then restart the service.\nsudo ocw-updater backup-destination set <folder>\n" + _RESTART,
+    "destination_grant_refused": "Choose a folder that passes the rules, on the server, then restart the service.\nsudo ocw-updater backup-destination set <folder>\n" + _RESTART,
     "readback_failed": "Check the disk under the backup folder, then choose Back up now.",
-    "member_refused": "Rename or move the file named in Settings > Backups, then choose Back up now.",
+    "member_refused": "Rename or move the file named in Settings > Backups, in the OCW account's keyring folder on the server, then choose Back up now.",
     "password_unwritable": "Use a keyring password of printable characters without quotes, backslashes or #, then choose Back up now.",
     "no_checked_key": "Check a backup key in Settings > Backups, then choose Back up now.",
+    "pq_unavailable": "Run the check shown in System health > Storage on the server.",
+    "keys_file_refused": "Follow the red note in Settings > Backups, or System health > Storage.",
+    "secret_unreadable": "Check the data folder's permissions on the server, then choose Back up now.",
+    "state_unreadable": "Check the kept file and your keys, then turn the schedule on in Settings > Backups.",
+    "settings_newer": "Run the newer version again; it reads the backup settings file.",
+    "heads_unreadable": "Choose Back up now again. If it fails again, send a support bundle: the archive could not be read in full.",
 }
 FAIL_TODO_DEFAULT = "Open the failure in Settings > Backups, then choose Back up now."
+STATE_LOST_TODO = "Backups are paused. Check the kept file, run the check for each key again in Settings > Backups, then turn the schedule on."
+MARKER_TODO = "On the server, run:\nsudo ocw-updater status\nThe next upgrade rewrites the record."
+SEE_PAUSE_ROW = {"destination_grant_refused": "See Backup folder below.", "keys_file_refused": "See Backup key file.", "pq_unavailable": "See Backup encryption library.",
+                 "state_unreadable": "See Backup settings file.", "settings_newer": "See Backup settings file."}
+
+
+def fail_sentence(code):
+    """The one sentence for a failed backup, the same on the bell and on the page (P4 D-M7): the first line of the page's next step."""
+    return FAIL_TODO.get(code, FAIL_TODO_DEFAULT).split("\n")[0]
+
+
+def _state_text(aid, **vals):
+    """(reading, next step) of a state with its values filled in; the clear text is not built (it needs a value only known when it clears)."""
+    reading, todo, _clear = backup_alerts.STATES[aid]
+    return reading.format(**vals), (todo.format(**vals) if todo else None)
+
+
+def grant_reading(words):
+    """The page's reading for a refused folder: fixed words only (no folder name, no sentence from root)."""
+    return "The last upgrade refused the backup folder: %s. Backups are paused." % words
 
 
 def paused_info(v):
     """(reading, todo, command) for a key file the app refuses: ONE source for Settings > Backups and System health (design M1)."""
     if v.reason in ("serial_rollback", "set_changed_same_serial"):
         # R3 design H2: two steps (list, then acknowledge) and a stop condition. The commands sit on lines of their own; both screens show them as copyable code.
-        return ("The backup key file went back to an older version. Backups are paused, and nothing is pruned. This can happen when the server is restored from an old snapshot, "
-                "or when someone puts back an old copy of the file.",
+        if v.reason == "set_changed_same_serial":      # P4 U-M2: its own words; the file did not go back, it changed without a new version number
+            first = ("The backup key file changed without a new version number. Backups are paused, and nothing is pruned. "
+                     "Don't acknowledge it until you know every key in it.")
+        else:
+            first = ("The backup key file went back to an older version. Backups are paused, and nothing is pruned. This can happen when the server is restored from an old snapshot, "
+                     "or when someone puts back an old copy of the file.")
+        return (first,
                 "1. List the keys in the file now:\nsudo ocw-updater backup-key list\n"
                 "2. Check that you know every key listed, and that none of them is one you removed on purpose. Only then acknowledge the file (you type ACK at the terminal):\n"
                 "sudo ocw-updater backup-key list --ack-serial\n"
@@ -1863,7 +2249,7 @@ def paused_info(v):
     return reading, "Run this on the server to see what to fix:", "sudo ocw-updater backup-key list"
 
 
-def failure_info(lr, schedule_on):
+def failure_info(lr, schedule_on, for_health=False):
     """What the last attempt says and what to do about it, for both screens (design M3). A start that was deferred (a sync was running) is a
     skip, not a failure."""
     if not lr or lr.get("ok"):
@@ -1872,19 +2258,15 @@ def failure_info(lr, schedule_on):
     if lr.get("skipped"):
         again = "It runs at the next scheduled time, or choose Back up now." if schedule_on else "Choose Back up now to run it."
         return {"kind": "skipped", "reading": "The backup at %s didn't start because %s. %s" % (when, (lr.get("detail") or "something else was running").replace(" is running", " was running"), again), "todo": None, "at": lr.get("at"), "detail": (lr.get("detail") or "something else was running").replace(" is running", " was running"), "again": again}
-    why = (backup_format.printable(lr.get("text"), 200) if lr.get("reason") == "member_refused" and lr.get("text") else None) or REASONS.get(lr.get("reason"), lr.get("text") or "it did not finish")
+    # a file name from the keyring is shown on Settings > Backups only, never on System health or in the diagnostics file (P4 S-M4); a reason this version
+    # does not know reads "it did not finish", never the stored text
+    named = None if for_health else (backup_format.printable(lr.get("text"), 200) if lr.get("reason") == "member_refused" and lr.get("text") else None)
+    why = named or REASONS.get(lr.get("reason"), "it did not finish")
     return {"kind": "failed", "reading": "Last backup failed at %s: %s." % (when, why), "todo": FAIL_TODO.get(lr.get("reason"), FAIL_TODO_DEFAULT), "at": lr.get("at"), "why": why}
 
 
 def _utc_text(iso):
     return (iso or "").replace("T", " ").replace("Z", "") + " UTC" if iso else "an unknown time"
-
-
-def _safe(fn):
-    try:
-        return fn()
-    except Exception:     # noqa: BLE001
-        return {}
 
 
 def _unlink(p):
@@ -1905,14 +2287,22 @@ def _fsync_dir(path):
 
 
 def _clean_stale(work, dest):
-    """A crash can leave the temporary SQLite copy and `.partial` files behind: the next run deletes them."""
+    """A crash can leave the temporary SQLite copy and `.partial` files behind: the next run, and the first check after a start, delete them.
+    Returns how many files went (P4 L2)."""
+    n = 0
     for d, suffix in ((work, ""), (dest, ".partial")):
+        if not d:
+            continue
         try:
             for fn in os.listdir(d):
                 if (suffix and fn.startswith("ocw-backup-") and fn.endswith(suffix)) or (not suffix and fn.startswith("audit_store")):
                     _unlink(os.path.join(d, fn))
+                    n += 1
+        except FileNotFoundError:
+            continue
         except OSError as exc:
             _lost_line("clean", exc)
+    return n
 
 
 def filtered_env(env):
@@ -1960,6 +2350,50 @@ def _schema_of(db_path):
     return v
 
 
+_PROBE_CACHE = {}
+
+
+def _probe_cached():
+    """The capability probe for row and page reads (P4 E9): a post-quantum key pair, a seal and an open is not repeated on every read. The library cannot
+    change under a running process, so the answer is kept for the probe and crypto functions in use; the job and the check routes still run the real probe."""
+    key = (age_lite.probe, age_lite._crypto)
+    hit = _PROBE_CACHE.get("v")
+    if hit is not None and hit[0][0] is key[0] and hit[0][1] is key[1]:
+        if hit[1] is None:
+            return True
+        raise hit[1]
+    try:
+        age_lite.probe()
+        res = None
+    except Exception as exc:      # noqa: BLE001
+        res = exc
+    _PROBE_CACHE["v"] = (key, res)
+    if res is not None:
+        raise res
+    return True
+
+
+def _declared_events():
+    try:
+        from server import obs_schema
+        return obs_schema.EVENTS
+    except Exception:      # noqa: BLE001
+        return {}
+
+
+def _heads_of(db_path):
+    """The chain heads of the archive copy that goes into a backup: {environment id: head hash}. A copy whose table can't be read fails the backup
+    (reason heads_unreadable): a backup with no heads is refused by every restore, so it is never reported good."""
+    conn = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=30)
+    try:
+        heads = {r[0]: r[1] for r in conn.execute("SELECT environment_id, head_hash FROM chain_heads")}
+    except sqlite3.Error:
+        raise BackupError("heads_unreadable", None, "heads")
+    finally:
+        conn.close()
+    return heads
+
+
 def _read_back(path):
     """Re-reads the file from disk: its sha256 (the one recorded), size, and that the age header and STREAM structure are complete."""
     h = hashlib.sha256()
@@ -2000,18 +2434,65 @@ def index_lock_if_possible(dest):
         os.close(fd)
 
 
+INDEX_REBUILD_MAX = 5000
+
+
 def read_index(dest):
+    """The backup list in the folder. A list that cannot be read (damaged, or gone while backup files are there) is never silently replaced by an empty
+    one: it is kept aside (`.bad-<time>`), rebuilt from the folder's own files and sidecars, written back, and `_rebuilt` (the entry count) is set on
+    the answer so the caller can log it and raise the pruning row (P4 A-M5)."""
+    path = os.path.join(dest, INDEX_FILE)
+    damaged = False
     try:
-        with open(os.path.join(dest, INDEX_FILE), "rb") as fh:
+        with open(path, "rb") as fh:
             data = json.loads(fh.read(16 << 20).decode("utf-8"))
         if isinstance(data, dict) and isinstance(data.get("backups"), list):
             data["backups"] = [e for e in data["backups"] if isinstance(e, dict) and NAME_RE.match(str(e.get("name", "")))]
             return data
+        damaged = True
     except FileNotFoundError:
-        pass                                  # no index yet: a first run
+        pass                                  # no index yet: a first run, unless backup files are already there (below)
     except (OSError, ValueError) as exc:
-        _lost_line("index_read", exc)         # an unreadable index is rebuilt from the folder; the loss is logged
-    return {"schema": 1, "backups": []}
+        _lost_line("index_read", exc)
+        damaged = True
+    idx = _rebuild_index(dest)
+    if not damaged and not idx["backups"]:
+        return {"schema": 1, "backups": []}
+    if damaged:
+        with contextlib.suppress(OSError):
+            os.replace(path, "%s.bad-%s" % (path, datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
+    try:
+        write_index(dest, dict(idx))
+    except OSError as exc:
+        _lost_line("index_rebuild_write", exc)
+    idx["_rebuilt"] = len(idx["backups"])
+    return idx
+
+
+def _rebuild_index(dest):
+    """Entries from the files themselves: name, size, the time in the name and, when the `.sha256` sidecar is there, its hash. A sidecar is written only
+    after the read-back passed, so its presence is what marks an entry `readback_ok` (a backup without one is never a restore point)."""
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(dest) if NAME_RE.match(n))[-INDEX_REBUILD_MAX:]
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            st = os.lstat(os.path.join(dest, n))
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        sha = None
+        with contextlib.suppress(OSError, ValueError):
+            with open(os.path.join(dest, n + ".sha256"), "rb") as fh:
+                tok = fh.read(200).decode("ascii", "replace").split()[:1]
+            sha = tok[0] if tok and FP_RE.match(tok[0]) else None
+        m = re.match(r"ocw-backup-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z", n)
+        out.append({"name": n, "bytes": st.st_size, "sha256": sha, "created": "%s-%s-%sT%s:%s:%sZ" % m.groups(), "fingerprints": [], "stanzas": None,
+                    "readback_ok": bool(sha), "result": "ok" if sha else "unknown", "rebuilt": True})
+    return {"schema": 1, "backups": out}
 
 
 def reconcile_index(dest, idx):
@@ -2040,7 +2521,7 @@ def _lstat_mode(path):
 
 
 def write_index(dest, idx):
-    idx = {k: v for k, v in idx.items() if k != "_changed"}
+    idx = {k: v for k, v in idx.items() if k not in ("_changed", "_rebuilt")}
     idx["schema"] = 1
     _atomic_write(os.path.join(dest, INDEX_FILE), json.dumps(idx, sort_keys=True, indent=1).encode("utf-8"))
 
@@ -2062,7 +2543,7 @@ def plan_delete(dest, names=None, key=None, schedule_on=False):
         with contextlib.suppress(OSError):
             size += os.lstat(os.path.join(dest, n)).st_size
     good = next((e["name"] for e in sorted(idx["backups"], key=lambda e: e["name"], reverse=True) if e.get("readback_ok") and e["name"] in on_disk), None)
-    unindexed = len(on_disk - set(by)) if key else 0
+    unindexed = len((on_disk - set(by)) | {n for n, e in by.items() if e.get("rebuilt") and n in on_disk}) if key else 0      # a rebuilt entry has no key list: it is not known either
     return {"names": chosen, "count": len(chosen), "bytes": size, "folder": dest, "not_in_index": unindexed, "includes_newest_good": bool(good and good in chosen), "schedule_on": bool(schedule_on)}
 
 

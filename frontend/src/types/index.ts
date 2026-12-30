@@ -2176,6 +2176,8 @@ export interface ServerHealth {
   process: { open_database_handles: number; open_files: number | null; file_limit: number | null }
   errors: { last_hour: number; last_24h: number; request_errors_last_hour: number; resource_conditions: string[]; resource_causes?: Record<string, string>; warning: boolean; entries: ServerHealthError[] }
   messages: string[]
+  /** 5.72.0: messages that have a kind and a time of their own (a failed backup: the time it failed) */
+  notices?: { text: string; kind: string; since: string | null }[]
   severity: 'ok' | 'warning' | 'critical'
 }
 

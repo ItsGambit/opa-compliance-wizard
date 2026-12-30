@@ -58,7 +58,7 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | | Each job (scheduled refresh, System Log sync, scans, heat-map roll-up, pruning, evidence package builds, update check, scheduled upgrade, integrity check, self-checks) | Last run failed or **incomplete** (the reading gives the reason, for example "Okta calls failed (3)"), or a scheduled run is more than 2 intervals late | 3 failures in a row | Open the matching lines in Logs. |
 | Okta and OPA connections | One item per vendor | The last call failed | **The same rule for both**: the last answer was a refused credential (401 or 403). The reading says "Credentials rejected: rotate the token" (Okta) or "key" (OPA) | Check the credential in Settings, and the vendor's status page. |
 | Updater | State | The last upgrade rolled back | An upgrade stuck over 30 minutes, or a failed rollback | See [Upgrading](upgrading.md). |
-| | Updater watcher | | The unit that starts upgrades is stopped, or the last upgrade service run failed: upgrades and storage checks stop until it runs. The row follows the updater's readiness file, which the updater writes at its daily run, after a rollback and before an apply, so it can trail the real state by up to a day. | On the server, run: `sudo ocw-updater status`. |
+| | Updater watcher | "The updater has not reported for <n> hours." (the readiness file is older than 49 hours, two daily runs missed); "The updater's readiness record can't be read." (unreadable, oversized or a link); Info "The updater reports its readiness after its next run." before the first run | "The updater has not reported for <n> days." (older than 8 days); "The updater has not reported since this server started, more than a day ago." (no file after 26 hours); "The updater has not picked up the request from <time>." (a request in the inbox waited more than 10 minutes); "The updater's watcher is not running (<what>). Upgrades and storage checks stop until it runs." (the unit that starts upgrades is stopped or its last run failed). The same file tells the app whether the inbox works and whether the backup folder's service setting is in place; a failure of either raises its own alert. | On the server, run: `sudo ocw-updater status`. |
 | | Update check | Failing for 3 days | | Check outbound access to the release host. |
 | Time | Clock | Over 60 seconds from the vendor's clock | Over 300 seconds | Turn on time sync on the server. Sign-in fails with a wrong clock. |
 | | Time zone | | | Information only. Schedules run in UTC. |
@@ -71,6 +71,8 @@ page never calls Okta or OPA on its own to measure them, so a quiet server shows
 clock check compares the server's clock with the `Date` header of the latest vendor answer; there is no time-sync client and no new
 outside address. The thresholds above are fixed in this version. Planned for 5.60.0 and not in this version: rate-limit headroom, the
 token's age, the site certificate and the settable thresholds.
+
+The self-check and the alert loop show as two rows: **Health checks** ("Running." or "Stopped <duration> ago, so this page is not being updated.") and **Alert sender** ("Running." or "Stopped <duration> ago, so alerts are not being sent."). A good backup closes its failed-backup alert in the same pass, so the alert does not wait for the 10-minute clear; the Background jobs row for backup shows the last run only, and the Backup result row owns lateness and failure.
 
 ### The checks behind it
 
@@ -173,6 +175,14 @@ backups, not a number of days. This part lists every backup message and row, one
 catalogue in the code, so this page and the server cannot disagree. A value in angle brackets is filled in at the time; see
 "Values in the texts".
 
+**Retries.** A scheduled backup that fails is tried again up to three more times within 24 hours of the first try (1, 3 and 7 hours after it; the window can cross midnight UTC). Back up now is never retried, and a pause is never retried.
+
+**Pick a backup time away from the server's own restart.** The default is 02:00 UTC. Debian and Ubuntu `unattended-upgrades` restarts at 02:00 in the server's time zone by default, which is 02:00 UTC on a server set to UTC. A restart during a backup logs `backup.interrupted` and the backup runs again after the server is back, so pick a time at least an hour clear of it.
+
+**Turning the Backup made alert off.** `backup_result` can be turned off in Settings > Alerting. Then a failed backup and each Backup made notice reach only the page and `/healthz?strict=1`, and you lose the record of each backup's sha256 outside the server. Leave it on.
+
+**Strict health.** `/healthz?strict=1` is 5.72.0 and newer. After a rollback to 5.71.x it answers 200 although no backups are made: the Backup made notices stopping is then the signal.
+
 ### Backup alerts
 
 The page clears a row at once. A channel's "Resolved" message follows after the condition has stayed clear for 10 minutes, so a folder that flaps does not send a message each time.
@@ -182,19 +192,20 @@ Each alert opens when its row is in the state described, and one message says wh
 | Alert | Message | What to do | Clears with |
 |---|---|---|---|
 | Backup failed | Backup failed at <time>: <reason>. Last good backup: <last>. Next try: <next>. | <todo> | Backups are working again: the backup at <time> finished. |
-| No backup for 2 days | No backup has finished for 2 days. Last good backup: <last>. Last try: <reason>. | Fix the cause shown in System health > Storage, then choose Back up now. | Backups are working again: the backup at <time> finished. |
+| No backup for 2 days | No backup has finished in the last 2 scheduled runs. Last good backup: <last>. Last try: <reason>. | Open the last failure in Settings > Backups, fix it, then choose Back up now. | Backups are working again: the backup at <time> finished. |
 | Missed-backup alert closed | Scheduled backups were turned off, so the missed-backup alert is closed. No backups are being made. | (none) | (none) |
 | Schedule on, no backup yet | Scheduled backups have been on since <time>, but no backup has finished yet. | See the last try in Settings > Backups, fix it, then choose Back up now. | Backups are working again: the backup at <time> finished. |
-| Backup running too long | A backup has been running since <time>, much longer than usual (<minutes> min). Upgrades and evidence builds wait for it. | Check the disk under the backup folder, then restart the service. | Backups are working again: the backup at <time> finished. |
+| Backup running too long | A backup has been running since <time>, much longer than usual (<minutes> min). Upgrades and evidence builds wait for it. | Check the disk under the backup folder, then run sudo systemctl restart opa-compliance-wizard | Backups are working again: the backup at <time> finished. |
 | Scheduled backups turned off | An administrator turned scheduled backups off. No new backups are made; kept backups stay. | If you didn't expect this, check the Audit Log and turn the schedule on in Settings > Backups. | Scheduled backups are on again. |
 | Backup made notice off | The Backup made notice is off for <channel>, so new backups get no sha256 record there. | If you didn't expect this, turn it on in Settings > Backups. | The Backup made notice is on again for <channel>. |
 | Key file refused | Backups are paused: the backup key file <words>. | On the server, run sudo ocw-updater backup-key list and follow System health > Storage. | Backups are no longer paused: the key file is accepted again (key file version <version>). |
 | Key file went back | Backups are paused: the backup key file went back to an older version. Don't acknowledge it until you know every key in it. | On the server, run sudo ocw-updater backup-key list, then follow System health > Storage. | Backups are no longer paused: the key file is accepted again (key file version <version>). |
-| Backup settings file lost | Backups are paused: the backup settings file <words>. It was kept beside the old one. | Check the kept file and your keys, then turn the schedule on in Settings > Backups. | Backups are no longer paused: the schedule is on again. |
+| Key file changed | Backups are paused: the backup key file changed without a new version number. Don't acknowledge it until you know every key in it. | On the server, run sudo ocw-updater backup-key list, then follow System health > Storage. | Backups are no longer paused: the key file is accepted again (key file version <version>). |
+| Backup settings file lost | Backups are paused: the backup settings file <words>. It was kept beside the old one. | Check the kept file, run the check for each key again in Settings > Backups, then turn the schedule on. | Backups are no longer paused: the schedule is on again. |
 | Encryption library | Backups are paused: this server can't make post-quantum backups. Nothing was written. | On the server, run the check shown in System health > Storage. | Backups are no longer paused: the encryption check passes. |
-| Folder not writable | The OCW service can't write to the backup folder, so backups fail. | On the server, run backup-destination set again with the folder that backup-key list shows, then restart the service. | The OCW service can write to the backup folder again. |
-| Folder refused at upgrade | Backups are paused: the last upgrade refused the backup folder (<words>). | Choose a folder that passes, on the server: sudo ocw-updater backup-destination set <new folder> | Backups are no longer paused: the backup folder is accepted. |
-| Folder permission not checked | The last upgrade could not check the service's permission to write to the backup folder. | On the server, run backup-destination set again with the same folder, then restart the service. | The backup folder permission is checked. |
+| Folder not writable | The OCW service can't write to the backup folder, so backups fail. | On the server, run sudo ocw-updater backup-destination set <folder>, then sudo systemctl restart opa-compliance-wizard | The OCW service can write to the backup folder again. |
+| Folder refused at upgrade | Backups are paused: the last upgrade refused the backup folder (<words>). | Choose a folder that passes, on the server: sudo ocw-updater backup-destination set <folder> | Backups are no longer paused: the backup folder is accepted. |
+| Folder permission not checked | The last upgrade could not check the service's permission to write to the backup folder. | On the server, run sudo ocw-updater backup-destination set <folder>, then sudo systemctl restart opa-compliance-wizard | The backup folder permission is checked. |
 | Pruning failing | Older backups could not be removed at the last run, so the backup folder keeps growing. | Search Logs for this alert's reference, then check the folder's permissions on the server. | Older backups are being removed again. |
 | Schedule check failing | The backup schedule check has failed 3 times in a row. | Search Logs for this alert's reference and send it with a support bundle. | The backup schedule check runs again. |
 | Sha256 records not delivered | <count> backups have no sha256 record on <channel>: the messages expired before delivery. | Check the channel in Settings > Alerting, then compare the list in Settings > Backups. | Every backup has its sha256 record on <channel>. |
@@ -211,16 +222,16 @@ Notices are one message each, with no clear message. They tell you that somethin
 | Notice | Message |
 |---|---|
 | Backup made | Backup made: <name> (<size>), encrypted to <n> (<fps>). sha256 <sha>.<removed> |
-| Back up now used twice | Back up now was used twice today. Extra backups in one day can push an older day's backup out of the kept set. If you didn't expect this, check the Audit Log. |
+| Back up now used twice | Back up now was used twice today. If you didn't expect this, check the Audit Log. |
 | Key added | Backup key added on the server: <fp> (key file version <version>). New backups use it after it passes its check in Settings > Backups. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
 | Key removed | Backup key removed on the server: <fp> (key file version <version>). New backups can't be opened with it; older backups still can. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
 | Key check locked | The check of backup key <fp> is locked after 5 wrong codes. Start a new check in Settings > Backups. If no administrator entered them, check the Audit Log. |
 | Folder changed | Backup folder changed on the server (key file version <version>). New backups go there after the service restarts. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
-| Restored server | This server was restored from a backup made on <date> (OCW <ocw_version>). Alert channels are not part of a backup: check them in Settings > Alerting. Backup keys are not part of a backup either: add and check them on the server. |
+| Restored server | This server was restored from a backup made on <date> (OCW <ocw_version>). Alert channels and backup keys are not part of a backup: check the channels in Settings > Alerting, add and check the keys on the server, then turn the schedule on. |
 | Kept number lowered | Kept backups lowered on the server from the newest <a> to the newest <b> daily backups. The rest are deleted at the next run. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
 | Backups deleted on the server | <k> backups were deleted on the server with the delete command (<size>)<newest>. Copies kept elsewhere are not touched. If you didn't expect this, check the Audit Log. |
 | Backup files gone | <k> backup files are gone from the backup folder and OCW did not remove them (<size>). Check the folder, the storage under it and your off-server copies. |
-| Alert sender stopped | Alerts have stopped on this server: the alert sender is not running. Restart the service and check System health. |
+| Alert sender stopped | Alerts have stopped on this server: the alert sender is not running. Run sudo systemctl restart opa-compliance-wizard, then check System health. |
 | More changes in the hour | <n> more changes of this kind in the last hour: see the Audit Log. |
 
 ### Values in the texts
@@ -267,17 +278,19 @@ The cause in "Backup failed" and "No backup for 2 days", with the next step that
 | the backup folder can't be used | On the server, run sudo ocw-updater backup-key list and check the folder, then choose Back up now. |
 | backups are paused | Open the failure in Settings > Backups, then choose Back up now. |
 | an unexpected error stopped it | Open the failure in Settings > Backups, then choose Back up now. |
-| the backup settings file on the server could not be read | Check the kept file and your keys, then turn the schedule on in Settings > Backups. |
+| the backup settings file on the server could not be read | Check the kept file, run the check for each key again in Settings > Backups, then turn the schedule on. |
 | the backup check secret could not be read | Check the data folder's permissions on the server, then choose Back up now. |
 | a backup was already running | Open the failure in Settings > Backups, then choose Back up now. |
 | a file in the backup set is one a restore would refuse | Open Settings > Backups to see the file to rename or move, then choose Back up now. |
-| the backup folder isn't writable by the OCW service | On the server, run backup-destination set again with the same folder, then restart the service. |
-| the backup folder was refused at the last upgrade | On the server, choose a folder that passes: sudo ocw-updater backup-destination set <new folder> |
+| the backup folder isn't writable by the OCW service | On the server, run sudo ocw-updater backup-destination set <folder> again, then sudo systemctl restart opa-compliance-wizard |
+| the backup folder was refused at the last upgrade | On the server, choose a folder that passes: sudo ocw-updater backup-destination set <folder> |
 | the keyring password in this server's settings can't be written into a backup exactly | Use a keyring password of printable characters without quotes, backslashes or #, then choose Back up now. |
+| the archive's chain heads could not be read from its copy | Choose Back up now again. If it fails again, send a support bundle: the archive could not be read in full. |
+| the backup settings were written by a newer version of the application | Run the newer version again; it reads the backup settings file. |
 
 ### Fixed words in the pause alerts
 
-The words that fill `<words>` when a backup folder is refused at an upgrade, or the backup settings file is lost.
+The words that fill `<words>` when a backup folder is refused at an upgrade, the backup settings file is lost, or root's backup key file is refused (the last 11 rows).
 
 | Words |
 |---|
@@ -292,8 +305,21 @@ The words that fill `<words>` when a backup folder is refused at an upgrade, or 
 | the folder can be written by its group or by others |
 | the application account cannot write to the folder |
 | the path has characters a service setting can't carry |
+| the folder is too broad: it holds more than backups, such as a system or home folder |
+| the path is longer than a service setting can carry |
 | could not be read |
 | is damaged or not in the form this version writes |
+| is missing |
+| is not owned by root |
+| can be changed by accounts other than root |
+| sits in a folder that accounts other than root can change |
+| sits in a folder that root does not own |
+| is a link, not a real file |
+| is not a regular file |
+| cannot be read as a backup key file |
+| went back to an older version |
+| changed without a new version number |
+| cannot be trusted |
 
 ### Backup rows in System health
 

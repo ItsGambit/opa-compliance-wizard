@@ -51,6 +51,17 @@ def identity(tail, reason_code=None):
     return None
 
 
+# The alert-key prefix of every condition that is not a pause. When the pause rows cannot be built, these stay held (their open alerts are
+# neither closed nor reopened) and the pause alerts too, so no open alert closes with "not seen". Derived from `identity`, never typed twice.
+def _key_prefix(key):
+    return key.split("|", 1)[0]
+
+
+NON_PAUSE_KEY_PREFIXES = tuple(sorted({_key_prefix(identity(t)[1]) for t in
+                                       ("result", "destination.readonly", "schedule_off", "prune_failed", "staging", "tick_failing", "health_failed")}))
+PAUSE_KEY_PREFIX = _key_prefix(identity("file")[1])
+
+
 PAGE_ONLY_PREFIXES = ("changed.", "keep_lowered.")        # event rows: the page shows them, no alert path (SW-H1)
 # Rows with no channel: the page and the Overview only (F-H4).
 NO_ALERT_TAILS = ("restored_no_channel",)
@@ -68,6 +79,8 @@ GRANT_REASON_WORDS = {
     "dest_writable": "the folder can be written by its group or by others",
     "dest_not_writable": "the application account cannot write to the folder",
     "dest_chars": "the path has characters a service setting can't carry",
+    "dest_broad": "the folder is too broad: it holds more than backups, such as a system or home folder",
+    "dest_long": "the path is longer than a service setting can carry",
 }
 GRANT_UNKNOWN_WORDS = "for a reason this version does not know"
 
@@ -79,8 +92,8 @@ STATE_LOST_WORDS = {
 FAIL_TODO_SHORT = {
     "no_space": "Free space in the backup folder or lower the number kept, then choose Back up now in Settings > Backups.",
     "destination": "On the server, run sudo ocw-updater backup-key list and check the folder, then choose Back up now.",
-    "destination_not_writable": "On the server, run backup-destination set again with the same folder, then restart the service.",
-    "destination_grant_refused": "On the server, choose a folder that passes: sudo ocw-updater backup-destination set <new folder>",
+    "destination_not_writable": "On the server, run sudo ocw-updater backup-destination set <folder> again, then sudo systemctl restart opa-compliance-wizard",
+    "destination_grant_refused": "On the server, choose a folder that passes: sudo ocw-updater backup-destination set <folder>",
     "readback_failed": "Check the disk under the backup folder, then choose Back up now.",
     "member_refused": "Open Settings > Backups to see the file to rename or move, then choose Back up now.",
     "password_unwritable": "Use a keyring password of printable characters without quotes, backslashes or #, then choose Back up now.",
@@ -88,27 +101,28 @@ FAIL_TODO_SHORT = {
     "pq_unavailable": "On the server, run the check shown in System health > Storage.",
     "keys_file_refused": "On the server, run sudo ocw-updater backup-key list and follow System health > Storage.",
     "secret_unreadable": "Check the data folder's permissions on the server, then choose Back up now.",
-    "state_unreadable": "Check the kept file and your keys, then turn the schedule on in Settings > Backups.",
+    "state_unreadable": "Check the kept file, run the check for each key again in Settings > Backups, then turn the schedule on.",
+    "heads_unreadable": "Choose Back up now again. If it fails again, send a support bundle: the archive could not be read in full.",
+    "settings_newer": "Run the newer version again; it reads the backup settings file.",
 }
 FAIL_TODO_SHORT_DEFAULT = "Open the failure in Settings > Backups, then choose Back up now."
 
-LEAD_IN = "If you didn't expect this,"
-SERVER_RUN = "On the server, run"
+# A14 (5.72.0 P4): fed by the updater's `backup_grant` word, `not_reconciled` or `reload_failed`.
 
 # ---------------------------------------------------------------------------------------------------------------- texts
 # States: reading | todo | clear.  Values in braces are filled by `render`.
 STATES = {
     "A2": ("Backup failed at {time}: {reason}. Last good backup: {last}. Next try: {next}.", "{todo}",
            "Backups are working again: the backup at {time} finished."),
-    "A3": ("No backup has finished for 2 days. Last good backup: {last}. Last try: {reason}.",
-           "Fix the cause shown in System health > Storage, then choose Back up now.",
+    "A3": ("No backup has finished in the last 2 scheduled runs. Last good backup: {last}. Last try: {reason}.",
+           "Open the last failure in Settings > Backups, fix it, then choose Back up now.",
            "Backups are working again: the backup at {time} finished."),
     "A3close": ("Scheduled backups were turned off, so the missed-backup alert is closed. No backups are being made.", None, None),
     "A4": ("Scheduled backups have been on since {time}, but no backup has finished yet.",
            "See the last try in Settings > Backups, fix it, then choose Back up now.",
            "Backups are working again: the backup at {time} finished."),
     "A21": ("A backup has been running since {time}, much longer than usual ({minutes} min). Upgrades and evidence builds wait for it.",
-            "Check the disk under the backup folder, then restart the service.",
+            "Check the disk under the backup folder, then run sudo systemctl restart opa-compliance-wizard",
             "Backups are working again: the backup at {time} finished."),
     "A5": ("An administrator turned scheduled backups off. No new backups are made; kept backups stay.",
            "If you didn't expect this, check the Audit Log and turn the schedule on in Settings > Backups.",
@@ -122,20 +136,23 @@ STATES = {
     "A9rollback": ("Backups are paused: the backup key file went back to an older version. Don't acknowledge it until you know every key in it.",
                    "On the server, run sudo ocw-updater backup-key list, then follow System health > Storage.",
                    "Backups are no longer paused: the key file is accepted again (key file version {version})."),
+    "A9changed": ("Backups are paused: the backup key file changed without a new version number. Don't acknowledge it until you know every key in it.",
+                  "On the server, run sudo ocw-updater backup-key list, then follow System health > Storage.",
+                  "Backups are no longer paused: the key file is accepted again (key file version {version})."),
     "A19": ("Backups are paused: the backup settings file {words}. It was kept beside the old one.",
-            "Check the kept file and your keys, then turn the schedule on in Settings > Backups.",
+            "Check the kept file, run the check for each key again in Settings > Backups, then turn the schedule on.",
             "Backups are no longer paused: the schedule is on again."),
     "A25": ("Backups are paused: this server can't make post-quantum backups. Nothing was written.",
             "On the server, run the check shown in System health > Storage.",
             "Backups are no longer paused: the encryption check passes."),
     "A12": ("The OCW service can't write to the backup folder, so backups fail.",
-            "On the server, run backup-destination set again with the folder that backup-key list shows, then restart the service.",
+            "On the server, run sudo ocw-updater backup-destination set <folder>, then sudo systemctl restart opa-compliance-wizard",
             "The OCW service can write to the backup folder again."),
     "A13": ("Backups are paused: the last upgrade refused the backup folder ({words}).",
-            "Choose a folder that passes, on the server: sudo ocw-updater backup-destination set <new folder>",
+            "Choose a folder that passes, on the server: sudo ocw-updater backup-destination set <folder>",
             "Backups are no longer paused: the backup folder is accepted."),
     "A14": ("The last upgrade could not check the service's permission to write to the backup folder.",
-            "On the server, run backup-destination set again with the same folder, then restart the service.",
+            "On the server, run sudo ocw-updater backup-destination set <folder>, then sudo systemctl restart opa-compliance-wizard",
             "The backup folder permission is checked."),
     "A18": ("Older backups could not be removed at the last run, so the backup folder keeps growing.",
             "Search Logs for this alert's reference, then check the folder's permissions on the server.",
@@ -163,10 +180,14 @@ STATES = {
                        "The backup folder can be checked again."),
 }
 
+# The close of an alert that did not recover but was set aside (the schedule was turned off): sent as this plain text at Info, no "[Resolved]" prefix
+# (design O7: "A3 closes with A3-close, no [Resolved]").
+PLAIN_CLOSE_TEXTS = (STATES["A3close"][0],)
+
 # Events: one text, no clear.
 EVENTS = {
     "A1": "Backup made: {name} ({size}), encrypted to {n} ({fps}). sha256 {sha}.{removed}",
-    "A6": "Back up now was used twice today. Extra backups in one day can push an older day's backup out of the kept set. If you didn't expect this, check the Audit Log.",
+    "A6": "Back up now was used twice today. If you didn't expect this, check the Audit Log.",
     "A7": "Backup key added on the server: {fp} (key file version {version}). New backups use it after it passes its check in Settings > Backups. "
           "If you didn't expect this, run on the server: sudo ocw-updater backup-key list",
     "A8": "Backup key removed on the server: {fp} (key file version {version}). New backups can't be opened with it; older backups still can. "
@@ -174,13 +195,13 @@ EVENTS = {
     "A10": "The check of backup key {fp} is locked after 5 wrong codes. Start a new check in Settings > Backups. If no administrator entered them, check the Audit Log.",
     "A11": "Backup folder changed on the server (key file version {version}). New backups go there after the service restarts. "
            "If you didn't expect this, run on the server: sudo ocw-updater backup-key list",
-    "A15": "This server was restored from a backup made on {date} (OCW {ocw_version}). Alert channels are not part of a backup: check them in Settings > Alerting. "
-           "Backup keys are not part of a backup either: add and check them on the server.",
+    "A15": "This server was restored from a backup made on {date} (OCW {ocw_version}). Alert channels and backup keys are not part of a backup: "
+           "check the channels in Settings > Alerting, add and check the keys on the server, then turn the schedule on.",
     "A16": "Kept backups lowered on the server from the newest {a} to the newest {b} daily backups. The rest are deleted at the next run. "
            "If you didn't expect this, run on the server: sudo ocw-updater backup-key list",
     "A17a": "{k} backups were deleted on the server with the delete command ({size}){newest}. Copies kept elsewhere are not touched. If you didn't expect this, check the Audit Log.",
     "A17b": "{k} backup files are gone from the backup folder and OCW did not remove them ({size}). Check the folder, the storage under it and your off-server copies.",
-    "A24": "Alerts have stopped on this server: the alert sender is not running. Restart the service and check System health.",
+    "A24": "Alerts have stopped on this server: the alert sender is not running. Run sudo systemctl restart opa-compliance-wizard, then check System health.",
     "bound": "{n} more changes of this kind in the last hour: see the Audit Log.",
 }
 # Exempt from the 250-character event budget: the full fingerprints and the sha256 are what the off-server record is for.
@@ -204,14 +225,35 @@ def alert_time(iso_or_epoch):
     return "%s %d, %02d:%02d UTC" % (d.strftime("%b"), d.day, d.hour, d.minute)
 
 
+_ONE = (("backups have no sha256 record", "backup has no sha256 record"), ("the messages expired", "the message expired"),
+        ("backups were deleted", "backup was deleted"), ("backup files are gone", "backup file is gone"),
+        ("more changes of this kind", "more change of this kind"))
+
+
+def one_form(text, n):
+    """The singular reading of a count text: the tables hold the plural form (and the docs show it); a count of 1 reads "1 backup file is gone"."""
+    if n == 1:
+        for plural, single in _ONE:
+            text = text.replace(plural, single)
+    return text
+
+
+def _count_of(vals):
+    for key in ("k", "count", "n"):
+        if type(vals.get(key)) is int:
+            return vals[key]
+    return None
+
+
 def render(aid, **vals):
     """(reading, todo, clear) of a state, values filled in. Raises KeyError for an id that is not a state: a wrong id is a bug, not text."""
     reading, todo, clear = STATES[aid]
-    return (reading.format(**vals), todo.format(**vals) if todo else None, clear.format(**vals) if clear else None)
+    n = _count_of(vals) if aid == "A22" else None
+    return (one_form(reading.format(**vals), n), todo.format(**vals) if todo else None, clear.format(**vals) if clear else None)
 
 
 def render_event(aid, **vals):
-    return EVENTS[aid].format(**vals)
+    return one_form(EVENTS[aid].format(**vals), _count_of(vals) if aid in ("A17a", "A17b", "bound") else None)
 
 
 ALERT_FIELDS = ("alert", "alert_what", "alert_todo", "clear_text", "alert_cond", "alert_key", "alert_mode", "caps", "reason_code")
@@ -243,7 +285,7 @@ def row_alert(tail, aid, severity=None, reason_code=None, **vals):
         return {}
     cond, key, mode, caps = ident
     reading, todo, clear = STATES[aid]
-    reading, todo = reading.format(**vals), (todo.format(**vals) if todo else None)
+    reading, todo = one_form(reading.format(**vals), _count_of(vals) if aid == "A22" else None), (todo.format(**vals) if todo else None)
     try:
         clear = clear.format(**vals) if clear else None
     except KeyError:
@@ -272,7 +314,7 @@ def samples():
             w["words"] = STATE_LOST_WORDS["damaged"]
         r, t, c = render(aid, **w)
         out.append((aid, "state", r, t, c))
-    ev = dict(name="ocw-backup-20261229T020000Z.tar.gz.age", size="4.8 GB", n="2 keys", fps=fp[:16] + ", " + fp[16:32], sha=fp, removed=" Removed 1 older backups; keeping the newest 14 daily backups.",
+    ev = dict(name="ocw-backup-20261229T020000Z.tar.gz.age", size="4.8 GB", n="2 keys", fps=fp[:16] + ", " + fp[16:32], sha=fp, removed=" Removed 1 older backup; keeping the newest 14 daily backups.",
               fp=fp, version=7, date="Dec 28", ocw_version="5.72.0", a=14, b=3, k=2, newest=NEWEST_GOOD, n_=5)
     for aid in EVENTS:
         e = dict(ev)

@@ -163,19 +163,24 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
     v.changed_at, v.changed_by = data.get("changed_at"), data.get("changed_by")
     v.stop_backups = data.get("stop_backups") if isinstance(data.get("stop_backups"), dict) else None
     keys = []
+    pq_missing = False
     for k in data["keys"][:age_lite.MAX_KEYS + 1]:
         usable, why = (True, None)
-        if validate:
+        if validate and not pq_missing:
             try:
                 usable, why = age_lite.validate_recipient(k["recipient"])
             except age_lite.PQUnavailable:
-                raise
+                # P4 C6: a server without ML-KEM still reads the file. The keys are not usable, the pause row (A25) says why and what to run; the
+                # status route and the scheduler keep working instead of failing with a generic error.
+                pq_missing = True
+        if pq_missing:
+            usable, why = False, "this server's cryptography library can't check post-quantum keys"
         keys.append({"recipient": k["recipient"], "fingerprint": k["fingerprint"], "label": str(k.get("label", ""))[:60],
                      "added_at": k.get("added_at"), "added_by": k.get("added_by"), "add_serial": k.get("add_serial"),
                      "usable": bool(usable), "unusable_reason": why,
-                     "fingerprint_matches": age_lite.fingerprint(k["recipient"]) == k["fingerprint"] if usable else False})
+                     "fingerprint_matches": age_lite.fingerprint(k["recipient"]) == k["fingerprint"] if (usable or pq_missing) else False})
     v.keys = keys
-    comp = {k["fingerprint"]: (age_lite.fingerprint(k["recipient"]) if k["usable"] else None) for k in keys}
+    comp = {k["fingerprint"]: (age_lite.fingerprint(k["recipient"]) if (k["usable"] or pq_missing) else None) for k in keys}
     set_hash = state_hash(keys, v.destination, v.keep, v.stop_backups)
     last = seen.get("serial")
     if isinstance(last, int):

@@ -42,6 +42,15 @@ def _typed_confirm_from_the_test_input(monkeypatch):
     monkeypatch.setattr(ocw_cli, "_DESTINATION_STRICT", False)           # R5: the strict rules have their own tests (test_r5_5720.py); test folders sit under /tmp or /home
 
 
+@pytest.fixture(autouse=True)
+def _default_folder_in_the_test_tree(monkeypatch, tmp_path):
+    """The default backup folder is a fixed path under /var; `backup-key add` now makes and sets it up (P4 MD1). The tests use a folder in their own tree."""
+    d = tmp_path / "default-backups"
+    d.mkdir(mode=0o700)
+    monkeypatch.setattr(bk, "DEFAULT_DESTINATION", str(d))
+    monkeypatch.setattr(ocw_cli, "_bk_app_uid", lambda cfg: os.getuid())
+
+
 def cli(m, *argv):
     return ocw_cli.main(list(argv), m.cfg(), m.host)
 

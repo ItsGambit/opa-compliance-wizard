@@ -112,9 +112,11 @@ OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 : "$OCW_INSTALL_SH_OPERATOR_SINCE"
 # 5.69.0: this release's install.sh and get-ocw.sh.in changes (the storage encryption prompt for a fresh install, deleting the install-time copy of the settings
 # file) matter only to a fresh install or migration; an existing server gets the root storage check through the updater's own refresh. No operator is needed.
+# 5.72.0: the uninstall now also removes the backup folder's service drop-in (60-ocw-backup-destination.conf); nothing in this script is new for an existing
+# server, and no operator is needed.
 # (read by tools/release.py, not by this script)
 # shellcheck disable=SC2034
-OCW_INSTALL_SH_NO_OPERATOR_ACTION="d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2ed6d165f3a90c3ad"
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"

@@ -31,6 +31,7 @@ function logsLinkFor(filter: string | null | undefined): string | null {
 function ItemRow({ item }: { item: HealthItem }) {
   const link = logsLinkFor(item.logs_filter)
   const isBackup = item.key.startsWith('storage.backups.')
+  const hasCommand = /(^|\n)sudo /.test(item.what_to_do ?? '')      // a command is never prose that wraps at its own hyphens, on any row
   const showTodo = item.state !== 'ok' && (item.state !== 'off' || isBackup) && item.what_to_do      // a backup row that is off still says what to do next (design M6)
   return (
     <tr className="border-t border-border-sub align-top first:border-t-0 max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2">
@@ -54,7 +55,7 @@ function ItemRow({ item }: { item: HealthItem }) {
           <div className="mt-1 text-[0.8125rem] font-medium text-text">At this rate the limit is reached in {approxDuration(item.projection_hours)}.</div>
         )}
         {showTodo && (
-          isBackup
+          isBackup || hasCommand
             ? <div className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span><TextWithCommands text={item.what_to_do ?? ''} label={`Command for ${item.label}`} /></div>
             : <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
         )}
@@ -62,7 +63,7 @@ function ItemRow({ item }: { item: HealthItem }) {
           ? <a href={docsUrl(undefined) + '#restore'} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:py-3" aria-label={`Restore guide for ${item.label}`}>Restore guide</a>
           : <a href="#/settings/backups" className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`Open Settings > Backups for ${item.label}`}>Open Settings &gt; Backups</a>)}
         {item.key === 'storage.encryption' && <StorageDetail />}
-        {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline">View in Logs</a>}
+        {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`View ${item.label} in Logs`}>View in Logs</a>}
       </TD>
       <TD>
         {item.checked_at
@@ -127,10 +128,10 @@ function NeedsAttention({ health }: { health: SystemHealth }) {
                 <span className="text-sm font-semibold text-text">{section}: {item.label}</span>
                 <span className="text-sm text-text-dim">{item.reading}</span>
               </div>
-              {item.what_to_do && (item.key.startsWith('storage.backups.')
+              {item.what_to_do && (item.key.startsWith('storage.backups.') || /(^|\n)sudo /.test(item.what_to_do)
                 ? <div className="max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span><TextWithCommands text={item.what_to_do} label={`Summary: command for ${item.label}`} /></div>
                 : <p className="m-0 max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>)}
-              {link && <a href={link} className="text-[0.8125rem] text-accent-text underline">View in Logs</a>}
+              {link && <a href={link} className="text-[0.8125rem] text-accent-text underline max-sm:inline-block max-sm:min-h-11 max-sm:py-3" aria-label={`View ${item.label} in Logs`}>View in Logs</a>}
             </li>
           )
         })}

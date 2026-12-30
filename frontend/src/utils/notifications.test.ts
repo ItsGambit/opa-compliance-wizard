@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AuditLogEntry } from '../types'
-import { READ_MARKER_KEY, countText, deriveNotifications, groupByDay, isUnread, readMarker, writeMarker } from './notifications'
+import { READ_MARKER_KEY, countText, deriveNotifications, groupByDay, isUnread, readMarker, serverHealthNotifications, writeMarker } from './notifications'
 
 const E = (action: string, timestamp: string, details: Record<string, unknown> = {}, actor_email: string | null = null): AuditLogEntry => ({ action, timestamp, details, actor_email, actor_sub: null })
 const refresh = (ts: string, outcome: Record<string, string>, name = 'prod-example') => E('refresh.completed', ts, { name, outcome })
@@ -61,5 +61,32 @@ describe('read marker and counts', () => {
     const g = groupByDay(items, now)
     expect(g.map(x => x.label).slice(0, 2)).toEqual(['Today', 'Yesterday'])
     expect(g).toHaveLength(3)
+  })
+})
+
+describe('P4 (A2): the bell item for a failed backup', () => {
+  const base = { process: { open_database_handles: 1, open_files: 1, file_limit: 100 }, errors: { last_hour: 0, last_24h: 0, request_errors_last_hour: 0, resource_conditions: [], warning: false, entries: [] }, severity: 'warning' as const }
+  const text = 'The last backup failed: not enough free space. Free space in the backup folder or lower the number kept, then run sudo ocw-updater backup keep <N>.'
+  it('has its own title, the failure time as its time, and the same id on every poll', () => {
+    const health = { ...base, messages: [text], notices: [{ text, kind: 'backup_failed', since: '2026-12-29T02:00:05Z' }] }
+    const a = serverHealthNotifications(health)
+    const b = serverHealthNotifications({ ...health, messages: [...health.messages] })
+    expect(a).toHaveLength(1)
+    expect(a[0].title).toBe('The last backup failed')
+    expect(a[0].at).toBe('2026-12-29T02:00:05Z')
+    expect(a[0].id).toBe(b[0].id)
+    expect(a[0].href).toBe('#/settings/backups')
+    expect(a[0].detail).not.toContain('sudo ')
+    expect(a[0].detail.startsWith('The last backup failed')).toBe(false)      // the title says it once
+  })
+  it('starts the line with a capital when the reason is a clause', () => {
+    const t = "the archive's chain heads could not be read from its copy. Choose Back up now again."
+    const out = serverHealthNotifications({ ...base, messages: [t], notices: [{ text: t, kind: 'backup_failed', since: '2026-12-29T02:00:05Z' }] })
+    expect(out[0].detail.startsWith('The archive')).toBe(true)
+  })
+  it('a message with no time of its own keeps the time of the first poll that showed it', () => {
+    const health = { ...base, messages: ['Okta has been failing to answer since 10:00 UTC.'] }
+    const first = serverHealthNotifications(health)[0].at
+    expect(serverHealthNotifications(health)[0].at).toBe(first)
   })
 })

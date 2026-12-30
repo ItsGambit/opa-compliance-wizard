@@ -3789,11 +3789,11 @@ class Updater:
             if action == "backup_keep_raise":  # 5.72.0: the web can only RAISE how many backups are kept; lowering is `ocw-updater backup keep N`
                 import ocw_backupkeys as bkeys
                 store = bkeys.Store(c.updater_dir, now=self.host.now, owner=(0, 0) if os.geteuid() == 0 else None)
-                who = {"actor": "web:" + (actor or "an administrator"), "actor_uid": None, "loginuid": None}
+                who = {"actor": "web", "actor_uid": None, "loginuid": None}      # P4 S-M10: root's files are readable by every local account: a role, never the administrator's address
                 self.st = {"correlation_id": cid}
                 try:
                     old_keep = store.read()["retention"].get("keep")
-                    new = store.raise_keep_from_request(req["keep"], actor, who)
+                    new = store.raise_keep_from_request(req["keep"], "the web administrator", who)
                 except bkeys.BackupKeyError as exc:
                     self.audit("backup.keep_raise_refused", {"requested": req.get("keep"), "current": (store.read()["retention"].get("keep")
                                if exc.kind != "bad_file" else None), "reason": exc.kind, "via": "web_request", "requested_by": actor}, actor_email=actor)

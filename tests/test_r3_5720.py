@@ -210,6 +210,12 @@ def m_machine(tmp_path):
 
 def _add_key(m, monkeypatch):
     import ocw_cli
+    import ocw_backupkeys as bk_
+    default = os.path.join(str(m.cfg().updater_dir) + "-default-backups")
+    os.makedirs(default, mode=0o700, exist_ok=True)
+    monkeypatch.setattr(bk_, "DEFAULT_DESTINATION", default)                 # P4 MD1: `backup-key add` sets up the default folder
+    monkeypatch.setattr(ocw_cli, "_bk_app_uid", lambda cfg: os.getuid())
+    monkeypatch.setattr(ocw_cli, "_DESTINATION_STRICT", False)
     from server import age_lite as al
     kf = os.path.join(str(m.cfg().updater_dir) + "-k.pub")
     open(kf, "w").write(al.recipient_from_seed(os.urandom(32)) + "\n")
@@ -280,7 +286,7 @@ def test_m8_a_cli_actor_never_appears_on_system_health(env):
     env.b.refresh_keys()
     items = env.b.health_items()
     assert any(i["key"].split(".", 2)[2].startswith("changed.added") for i in items)
-    assert "cli:" not in json.dumps(items) and "an administrator on the server" in json.dumps(items)
+    assert "cli:" not in json.dumps(items) and "added on the server by an administrator on " in json.dumps(items)
 
 
 def test_m9_the_post_quantum_pause_gives_a_check_and_the_supported_repair(env, monkeypatch):

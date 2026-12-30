@@ -2470,9 +2470,11 @@ def _server_health():
         messages.append(f"{_obs_vendor.VENDOR_NAME.get(vendor, vendor)} has been failing to answer since {time.strftime('%H:%M', time.gmtime(state['since']))} UTC "
                         f"({state['calls']} calls affected). Nothing is wrong on this server; check its status page.")
         warning = True
-    backup_msg = _backups_obj[0].bell_message() if _backups_obj[0] is not None else None
-    if backup_msg:                                          # 5.72.0 (B5): a failed backup is in the bell until the next good run
-        messages.append(backup_msg)
+    notices = []
+    backup_info = _backup_bell_info()
+    if backup_info:                                         # 5.72.0 (B5): a failed backup is in the bell until the next good run
+        messages.append(backup_info["text"])
+        notices.append(backup_info)                         # its kind and failure time keep the bell item's title and time the same on every poll
         warning = True
     trend = _resource_monitor.alerts()
     for alert in trend.values():
@@ -2483,8 +2485,17 @@ def _server_health():
         if errors.get("storm"):
             critical = True      # a storm of unexpected errors is as plain a failure as a full disk: it puts the red bar on every page
     severity = "critical" if (critical or any(a["critical"] for a in trend.values())) else ("warning" if (warning or errors["warning"] or trend) else "ok")
-    return {"process": process, "errors": errors, "messages": messages,
+    return {"process": process, "errors": errors, "messages": messages, "notices": notices,
             "trend": [{k: v for k, v in a.items()} for a in trend.values()], "severity": severity}
+
+
+def _backup_bell_info():
+    """{text, kind, since} for the bell when the last backup failed, else None. `since` is the failure's time, not the time of this poll."""
+    b = _backups_obj[0]
+    if b is None:
+        return None
+    info = b.bell_info()
+    return info if info and info.get("text") else None
 
 
 def _disk_condition():
@@ -7830,11 +7841,13 @@ def _make_storage_state():
         audit_fn=audit, alert_fn=alert, root_check_fn=lambda: upgrade_service.request_storage_check()))
     monitor = obs_health.get()
     if monitor is not None:
-        state.on_change = lambda: monitor._eval_storage(monitor.clock())
+        state.on_change = lambda: monitor.refresh("storage")
         def _storage_and_backup_items():
             items = storage_status.health_items(state)
             try:
-                items = items + _backups().health_items()      # 5.72.0: the Backups rows sit in the Storage section
+                ready = obs_health.read_updater_ready()      # the updater's grant word (A14); None when the record is absent or unreadable
+                rows = _backups().health_items(ready=ready)
+                items = items + rows      # 5.72.0: the Backups rows sit in the Storage section
             except Exception as exc:  # noqa: BLE001  never a missing section: a failure row and a hold row, with the cause in the log
                 engine.log_event("ERROR", "scheduler", "backup.rows_failed", "The backup health rows could not be built.", step="provider", err=type(exc).__name__, kind="bug")
                 items = items + ocw_backup.failure_rows()
@@ -7911,7 +7924,7 @@ def _refresh_backup_rows():
     """5.72.0: System health rebuilds the Backups rows now (a job ended, a refusal was seen, a setting changed), not at its next 15-minute pass."""
     monitor = obs_health.get()
     if monitor is not None:
-        monitor._eval_storage(monitor.clock())
+        monitor.refresh("storage")
 
 
 def _backup_tick():
@@ -7994,10 +8007,8 @@ def _alert_redact(text):
     known = set(getattr(engine, "KNOWN_ENVIRONMENT_VALUES", ()) or ())
     if not isinstance(text, str):
         text = str(text)
-    for value in sorted({v for v in list(tenants) + list(known) if isinstance(v, str) and len(v) >= 3}, key=len, reverse=True):
-        text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(value) + r"(?![A-Za-z0-9])", "[REDACTED:tenant]", text)
-    red = ocwlog.ocw_scrub.Redactor(secret_values=secrets, tenant_values=(), env_names=known)
-    return red.redact(text)
+    # Secrets first (a secret that holds a tenant's short name goes whole), then tenant words, then the rest: the shared module's own order.
+    return ocwlog.ocw_scrub.Redactor(secret_values=secrets, tenant_values=tenants, env_names=known, whole_word_tenants=True).redact(text)
 
 
 obs_alerts.set_redactor(_alert_redact)

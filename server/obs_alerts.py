@@ -41,6 +41,8 @@ SLEEP_S = 1.0
 CHECKS_IN_A_ROW = 2
 WARNING_SUSTAIN_S = 15 * 60
 CLEAN_S = 10 * 60
+MISSED_RETRY_S = 5 * 60            # an open alert a channel could not take is sent again this long after the last failure, if nothing else has shown the channel works
+CLOCK_STEP_S = 5.0                 # a pass that sees a time this much earlier than the last pass saw a clock step, not jitter
 BACKOFF_S = (5, 30, 120)                 # waits before the 2nd, 3rd and 4th attempt
 MAX_ATTEMPTS = len(BACKOFF_S) + 1
 OUTBOX_PENDING_MAX = 200
@@ -109,6 +111,10 @@ DEFAULTS = {
 
 # Wording for the alert text (the copy table in obs_copy has the test, delivered, refused and held-back lines; these cover the
 # rest). Fixed sentences only.
+def _one_change(text, n):
+    return text.replace("more changes of this kind", "more change of this kind") if n == 1 else text
+
+
 BOUND_TEXT = "{n} more changes of this kind in the last hour: see the Audit Log."
 
 TEXT = {
@@ -618,6 +624,7 @@ class AlertManager(object):
         self._wake = threading.Event()
         self._thread = None
         self._last_eval = 0.0
+        self._last_now = None              # the wall time of the previous pass: a pass that sees an earlier time knows the clock was stepped back
         self._cand = {}                    # alert key -> {"first", "checks", "last_check"}
         self._closers = {}                 # alert key -> the clear text the provider gives for it on this pass
         self._hold = []                    # alert-key prefixes the provider could not evaluate on the last pass (never cleared by absence)
@@ -635,6 +642,8 @@ class AlertManager(object):
             "cap_notified_at": float(st.get("cap_notified_at") or 0),
             "last": st.get("last") if isinstance(st.get("last"), dict) else {},
             "fails": st.get("fails") if isinstance(st.get("fails"), dict) else {},
+            "missed_at": {c: float(v) for c, v in (st.get("missed_at") or {}).items() if isinstance(v, (int, float))} if isinstance(st.get("missed_at"), dict) else {},
+            "missed": {c: [x for x in v if isinstance(x, str)][-50:] for c, v in (st.get("missed") or {}).items() if isinstance(v, list)} if isinstance(st.get("missed"), dict) else {},
             "seen_oneshot": st.get("seen_oneshot") if isinstance(st.get("seen_oneshot"), list) else [],
             "undelivered": [u for u in (st.get("undelivered") or []) if isinstance(u, dict) and isinstance(u.get("ref"), str)][-UNDELIVERED_MAX:],
         }
@@ -920,7 +929,17 @@ class AlertManager(object):
             return TEXT["no_secret"]
         return TEXT["failed"]
 
+    def _note_retry(self, rec, err, now):
+        """A failed attempt that will be tried again is visible now: one log line (no address) and a note on the channel's row, not only after the last try."""
+        ch = rec["channel"]
+        at = datetime.fromtimestamp(float(rec["next_at"]), timezone.utc).strftime("%H:%M:%S UTC")
+        why = self.describe(ch, err)
+        self.state.setdefault("retry", {})[ch] = "Last attempt failed: %s Retrying at %s." % (why.rstrip("."). rstrip() + ".", at)
+        self._log("WARN", "alerts.attempt_failed", "Alert delivery failed (try %d of %d); next try at %s." % (rec["attempts"], MAX_ATTEMPTS, at),
+                  outcome="failed", attempt=int(rec["attempts"]), reason=str(err.reason)[:40], kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api", **_alert_fields(rec))
+
     def _note_result(self, channel, ok, now, msg):
+        self.state.get("retry", {}).pop(channel, None)
         self.state["last"][channel] = ("Delivered %s" if ok else "Failed %s") % _short_day(now)
         n = 0 if ok else int(self.state["fails"].get(channel, 0)) + 1
         self.state["fails"][channel] = n
@@ -958,8 +977,15 @@ class AlertManager(object):
             since=self._since(alert["opened_at"], now), reference=alert["ref"])
         return t if label else t.replace(" ()", "", 1)
 
+    @staticmethod
+    def _plain_close(alert):
+        """True when the close is a notice that the alert was set aside, not a recovery (the schedule was turned off): plain text, Info."""
+        return bool(alert.get("clear_text")) and scrub_text(alert["clear_text"], 200) in {scrub_text(t, 200) for t in backup_alerts.PLAIN_CLOSE_TEXTS}
+
     def _resolved_text(self, alert, now):
         label = self._label()
+        if self._plain_close(alert):
+            return _sentence(alert["clear_text"])
         if alert.get("clear_text"):
             t = "[Resolved] OPA Compliance Wizard (%s): %s" % (label, _sentence(alert["clear_text"]))
             return t if label else t.replace(" ()", "", 1)
@@ -972,6 +998,7 @@ class AlertManager(object):
     def tick(self, now=None):
         """One pass: evaluate the conditions, flush quiet hours, deliver what is due. Safe to call from tests."""
         now = self.clock() if now is None else now
+        self._clock_step_check(now)
         try:
             if now - self._last_eval >= TICK_S or self._last_eval == 0.0:
                 self._last_eval = now
@@ -979,6 +1006,39 @@ class AlertManager(object):
         except Exception as exc:
             self._log("ERROR", "alerts.delivery_failed", "Alert evaluation failed.", outcome="failed", kind="bug", err=type(exc).__name__)
         self.deliver_due(now)
+
+    def _closer_text(self, key):
+        """The clear text a provider named for this alert key: an exact key, or a key ending in "|" that the alert key starts with (one closer for
+        an alert whose key carries a reason code that the closing side does not know)."""
+        if key in self._closers:
+            return self._closers[key]
+        for k, text in self._closers.items():
+            if k.endswith("|") and key.startswith(k):
+                return text
+        return None
+
+    def _clock_step_check(self, now):
+        """The wall clock went back since the last pass (a resumed VM, a time sync): every time this manager kept ahead of the new time would hold
+        evaluation, retries and clears until the clock caught up, so alerts opened late or never. Rebase them to the new time, once, and log it."""
+        last, self._last_now = self._last_now, now
+        if last is None or now >= last - CLOCK_STEP_S:
+            return
+        with self._lock:
+            self._last_eval = 0.0
+            for a in self.state["open"].values():
+                for f in ("opened_at", "last_sent", "clean_since"):
+                    if isinstance(a.get(f), (int, float)) and a[f] > now:
+                        a[f] = now
+            for c in self._cand.values():
+                if c.get("first", 0) > now:
+                    c["first"] = now
+            for r in self.outbox:
+                if r["state"] == "pending" and float(r["next_at"]) > now:
+                    r["next_at"] = now
+            self.state["sent"] = [min(t, now) for t in self.state["sent"]]
+            self._save_outbox()
+            self._save_state()
+        self._log("WARN", "clock.stepped_back", "The server's clock went back; alert checks carry on from the new time.", minutes=int((last - now) // 60))
 
     def _cond_on(self, key):
         return bool(self.settings["conditions"][key]["enabled"])
@@ -1117,9 +1177,12 @@ class AlertManager(object):
                     continue
                 if a.get("clean_since") is None:
                     a["clean_since"] = now
-                elif now - a["clean_since"] >= CLEAN_S:
-                    if k in self._closers:
-                        a["clear_text"] = self._closers[k]
+                closer = self._closer_text(k)
+                if closer is not None or now - a["clean_since"] >= CLEAN_S:
+                    # the provider names a closer when it has the fact that ends this alert (a newer good backup, design 5.4): it clears in this
+                    # pass; every other alert waits out the clean period
+                    if closer is not None:
+                        a["clear_text"] = closer
                     del self.state["open"][k]
                     self._log("INFO", "alerts.resolved", "Alert resolved.", correlation_id=a["ref"].replace("-", ""),
                               **_opened_fields(k, a, state="ok"))
@@ -1210,14 +1273,14 @@ class AlertManager(object):
             if b["extra"] and now - b.get("first_extra", now) >= 3600:           # one summary an hour for as long as the storm lasts (F-M5)
                 n, b["extra"] = b["extra"], 0
                 b.pop("first_extra", None)
-                self._queue(self._payload(BOUND_TEXT.format(n=n), "Warning", cond, "open", None, None, now), now)
+                self._queue(self._payload(_one_change(BOUND_TEXT.format(n=n), n), "Warning", cond, "open", None, None, now), now)
 
     def _enqueue_outside_caps(self, kind, alert, now, text=None):
         if alert["cond"] != "backup_paused" and not self._outside_ok(alert["cond"], now):
             return False
         if text is None:
             text = self._resolved_text(alert, now) if kind == "resolved" else self._opened_text(alert, now, kind == "reminder")
-        p = self._payload(text, alert["severity"], alert["cond"], {"opened": "open", "reminder": "reminder", "resolved": "resolved"}.get(kind, kind),
+        p = self._payload(text, "Info" if kind == "resolved" and self._plain_close(alert) else alert["severity"], alert["cond"], {"opened": "open", "reminder": "reminder", "resolved": "resolved"}.get(kind, kind),
                           alert["opened_at"], alert["ref"], now)
         self._queue(p, now, check=_check_of(alert.get("key")))
         return True
@@ -1245,7 +1308,7 @@ class AlertManager(object):
         self.state["sent"].append(now)
         if text is None:
             text = self._resolved_text(alert, now) if kind == "resolved" else self._opened_text(alert, now, kind == "reminder")
-        p = self._payload(text, alert["severity"], alert["cond"], {"opened": "open", "reminder": "reminder", "resolved": "resolved"}.get(kind, kind),
+        p = self._payload(text, "Info" if kind == "resolved" and self._plain_close(alert) else alert["severity"], alert["cond"], {"opened": "open", "reminder": "reminder", "resolved": "resolved"}.get(kind, kind),
                           alert["opened_at"], alert["ref"], now)
         self._queue(p, now, check=_check_of(alert.get("key")))
         return True
@@ -1344,8 +1407,10 @@ class AlertManager(object):
         now = self.clock() if now is None else now
         with self._lock:
             self._expire_outbox(now)
+            self._probe_missed(now)
             due = [r for r in self.outbox if r["state"] == "pending" and float(r["next_at"]) <= now][:10]
         for r in due:
+            self._loop_at = time.monotonic()                   # a pass that is delivering is alive: stamp before each send, so a slow peer is not "alerts stopped"
             err = None
             try:
                 self._deliver(r["channel"], r["payload"])
@@ -1358,6 +1423,7 @@ class AlertManager(object):
                 if err is None:
                     r["state"] = "sent"
                     self._note_result(r["channel"], True, now, "")
+                    resend = self._missed_open(r["channel"], now)
                     self._log("INFO", "alerts.sent", "Alert sent.", outcome="ok", **_alert_fields(r))
                     self._audit("alert.sent", {"channel": r["channel"], "severity": r["payload"].get("severity"),
                                                "condition": r["payload"].get("condition"), "state": r["payload"].get("state"),
@@ -1369,17 +1435,68 @@ class AlertManager(object):
                         r["next_at"] = now + RECORD_RETRY_S          # the record waits for the channel to come back, up to 14 days (SW-M11)
                     elif permanent or r["attempts"] >= MAX_ATTEMPTS:
                         r["state"], r["reason"] = "failed", err.reason
+                        self._remember_missed(r, now)
                         self._note_result(r["channel"], False, now, self.describe(r["channel"], err))
                         self._log("WARN", "alerts.delivery_failed", "Alert could not be delivered.", outcome="failed",
-                                  kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api", **_alert_fields(r))
+                                  reason=str(err.reason)[:40], kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api", **_alert_fields(r))
                         self._audit("alert.delivery_failed", {"channel": r["channel"], "condition": r["payload"].get("condition"),
                                                              "reason": err.reason, "status": err.status})
                         if is_record:
                             self._remember_undelivered(r, err.reason, now)
                     else:
                         r["next_at"] = now + BACKOFF_S[r["attempts"] - 1]
+                        self._note_retry(r, err, now)
+                if err is None and resend:
+                    self._resend_missed(r["channel"], resend, now)
                 self._save_outbox()
                 self._save_state()
+
+    def _remember_missed(self, rec, now):
+        """A message about an alert that is still open ran out of tries: remember it for that channel, so it is sent again when the channel works."""
+        pl = rec.get("payload") or {}
+        if pl.get("state") not in ("open", "reminder") or not pl.get("reference"):
+            return
+        self.state.setdefault("missed_at", {})[rec["channel"]] = now
+        refs = self.state.setdefault("missed", {}).setdefault(rec["channel"], [])
+        if pl["reference"] not in refs:
+            refs.append(pl["reference"])
+            del refs[:-50]
+
+    def _open_by_ref(self, ref):
+        for a in self.state["open"].values():
+            if a.get("ref") == ref:
+                return a
+        return None
+
+    def _probe_missed(self, now):
+        """A channel that took no delivery since its last failure has nothing to show it works again: once every MISSED_RETRY_S, with no message of
+        its own waiting, the still-open alerts it missed are sent again. That send is the probe: if the channel is still down it runs out of tries
+        and is remembered again, if it works the row clears."""
+        for ch in list(self.state.get("missed", {})):
+            if ch not in self.channels_configured() or any(r["state"] == "pending" and r["channel"] == ch for r in self.outbox):
+                continue
+            if now - float(self.state.get("missed_at", {}).get(ch) or 0) < MISSED_RETRY_S:
+                continue
+            alerts = self._missed_open(ch, now)
+            self.state.get("missed_at", {})[ch] = now
+            if alerts:
+                self._resend_missed(ch, alerts, now)
+
+    def _missed_open(self, channel, now):
+        """The alerts still open whose message to `channel` ran out of tries; the list is cleared (once per recovery)."""
+        refs = self.state.get("missed", {}).pop(channel, [])
+        return [a for a in (self._open_by_ref(x) for x in refs) if a is not None and a.get("clean_since") is None]      # one that is clean now is about to close
+
+    def _resend_missed(self, channel, alerts, now):
+        skip = tuple(c for c in self.channels_configured() if c != channel)
+        for a in alerts:
+            text = self._opened_text(a, now, False).rstrip() + " (First raised %s; sent again because this channel could not take it then.)" % self._since(a["opened_at"], now)
+            p = self._payload(text, a["severity"], a["cond"], "open", a["opened_at"], a["ref"], now)
+            self._queue(p, now, check=_check_of(a.get("key")), skip=skip)
+        self._log("INFO", "alerts.sent", "Open alerts sent again after the channel worked.", outcome="ok", channel=channel)
+
+    def _missed_count(self, channel):
+        return sum(1 for x in self.state.get("missed", {}).get(channel, []) if self._open_by_ref(x) is not None)
 
     @staticmethod
     def _permanent(err):
@@ -1438,9 +1555,15 @@ class AlertManager(object):
             for ch in self.channels_configured():
                 last = self.state["last"].get(ch)
                 fails = int(self.state["fails"].get(ch, 0))
-                if fails:
+                missed = self._missed_count(ch)
+                note = (" %d open alert%s not delivered to %s; %s re-sent when it works again." % (
+                    missed, " was" if missed == 1 else "s were", names[ch], "it is" if missed == 1 else "they are")) if missed else ""
+                retry = self.state.get("retry", {}).get(ch)
+                if retry and not fails:
+                    out.append({"key": ch, "label": names[ch], "state": "warning", "reading": retry + note, "what_to_do": "No action yet: it is trying again. Check the settings if it keeps failing."})
+                elif fails:
                     out.append({"key": ch, "label": names[ch], "state": "warning",
-                                "reading": "The last message could not be delivered. %s" % (self.state.get("why", {}).get(ch) or ""),
+                                "reading": "The last message could not be delivered. %s" % (self.state.get("why", {}).get(ch) or "") + note,
                                 "what_to_do": "Check the settings, then send a test."})
                 else:
                     reading = last or "Set up. No message sent yet."

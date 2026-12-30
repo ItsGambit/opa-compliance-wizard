@@ -33,7 +33,7 @@ import sys  # noqa: E402
 import pytest  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(TESTS))
-from server import backup, backup_alerts as ba  # noqa: E402  (read-only: the catalogue is imported, nothing is run)
+from server import backup, backup_alerts as ba, backup_keys  # noqa: E402  (read-only: the catalogue is imported, nothing is run)
 
 DOC = os.path.join(os.path.dirname(TESTS), "docs", "monitoring.md")
 NONE = "(none)"
@@ -104,7 +104,8 @@ def test_monitoring_doc_lists_every_failure_cause_and_its_next_step():
 
 def test_monitoring_doc_lists_the_fixed_words_for_refusals():
     rows = _table("Fixed words in the pause alerts")
-    expected = sorted(list(ba.GRANT_REASON_WORDS.values()) + list(ba.STATE_LOST_WORDS.values()))
+    key_file = list(backup_keys.REASON_WORDS.values()) + [backup_keys.refusal_words("no-such-reason")]
+    expected = sorted(list(ba.GRANT_REASON_WORDS.values()) + list(ba.STATE_LOST_WORDS.values()) + key_file)
     assert sorted(r[0] for r in rows) == expected
 
 
@@ -150,3 +151,102 @@ def test_no_doc_describes_the_kept_number_as_days_of_backups():
         if name.endswith(".md"):
             with open(os.path.join(docs, name), encoding="utf-8") as f:
                 assert not re.search(r"(?i)newest (N|\d+) days of backups", f.read()), name
+
+
+# ---- P4 lane B: the way back, the first run and the changelog entry read from the files ----
+ROOT = os.path.dirname(TESTS)
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def _backups_chapter():
+    text = _read("docs", "hosting.md")
+    start = text.index("### Backups and restore")
+    end = text.index("\n### ", start + 5)
+    return text[start:end]
+
+
+def test_no_paragraph_of_the_backups_chapter_stops_mid_sentence():
+    """W-H2: a paragraph that ends without punctuation before a blank line was cut in two."""
+    chapter = re.sub(r"```.*?```", "", _backups_chapter(), flags=re.S)
+    for block in re.split(r"\n\s*\n", chapter):
+        block = block.strip()
+        if not block or block[0] in "|-#`" or re.match(r"\d+\.", block) or block.startswith("   ") or re.fullmatch(r"\*\*[^*]+\*\*", block):
+            continue
+        last = block.splitlines()[-1].rstrip()
+        assert last[-1] in ".:)!?`", "paragraph ends mid-sentence: ...%s" % last[-60:]
+
+
+def test_the_rollback_reset_command_is_in_the_upgrade_and_troubleshooting_guides():
+    """P-H3: the 5.71.0 rollback reset step was only in the changelog."""
+    for name in ("upgrading.md", "troubleshooting.md"):
+        text = _read("docs", name)
+        assert "sudo systemctl reset-failed ocw-upgrade.path ocw-upgrade.service && sudo systemctl start ocw-upgrade.path" in text, name
+        assert "systemctl is-active ocw-upgrade.path" in text, name
+    upg = _read("docs", "upgrading.md")
+    assert "[Resolved]" in upg and "strict=1" in upg and "no Backup made for 36 hours" in upg
+
+
+def test_the_health_check_section_names_strict_mode():
+    """W-M9 and P-M8: the guide that points monitors at /healthz also names ?strict=1 and what it does after a rollback."""
+    text = _read("docs", "hosting.md")
+    health = text[text.index("**Health check.**"):]
+    health = health[:health.index("**Per-user environments.**")]
+    assert "?strict=1" in health and "503" in health and "5.71.x ignores" in health
+
+
+def test_first_run_steps_and_the_backup_time_advice_are_in_the_guides():
+    """P-H1 (MD1), A-M7: the first-run steps exist, name the default folder and the restart, and warn about the host's own restart time."""
+    chapter = _backups_chapter()
+    assert "**Set up encrypted backups (first run).**" in chapter
+    first = chapter[chapter.index("**Set up encrypted backups (first run).**"):chapter.index("**Making a backup key**")]
+    for needle in ("/var/backups/opa-compliance-wizard", "sudo systemctl restart opa-compliance-wizard", "backup-destination set", "at least an hour away", "unattended-upgrades"):
+        assert needle in first, needle
+    assert first.index("backup-key add") < first.index("Restart the service") < first.index("turn the schedule on")
+    assert "unattended-upgrades" in _read("docs", "monitoring.md")
+    assert "Set up encrypted backups (first run)" in _read("docs", "upgrading.md")
+    assert "Set up encrypted backups (first run)" in _read("docs", "troubleshooting.md")
+
+
+def test_no_backup_doc_says_lab_or_admin_for_a_channel():
+    """U-M7 and W-H2: customers have no lab, and the changed-number alert goes to every channel."""
+    chapter = _backups_chapter()
+    assert not re.search(r"\blab\b", chapter, re.I)
+    assert "alerts every admin" not in chapter and "alerts every channel" in chapter
+
+
+def _entry():
+    text = _read("CHANGELOG.md")
+    start = text.index("\n5.72.0 — ") + 1
+    end = text.index("\n5.71.0 — ")
+    return text[start:end]
+
+
+def test_the_5720_entry_is_grouped_and_has_no_stale_limitations():
+    """C-M1, C-M2, C-M3, A-M9: the entry answers 'what changed for me' from its headings, keeps the removals visible and has no date yet."""
+    entry = _entry()
+    assert entry.startswith("5.72.0 — unreleased — **")
+    labels = set(re.findall(r"^- \*\*([A-Za-z]+)[ .(]", entry, re.M))
+    assert {"Added", "Changed", "Fixed", "Removed", "Security", "Known"} <= labels, labels
+    assert not re.search(r"review fixes, round|Round \d", entry)
+    limits = entry[entry.index("- **Known limitations.**"):]
+    assert "does not yet carry the new key file version" not in limits
+    assert "does not yet send its own alert" not in limits
+    assert "the same UTC day" not in entry and "within 24 hours of the first try" in entry
+    assert "sudo systemctl reset-failed ocw-upgrade.path" in limits
+
+
+def test_the_5720_entry_holds_the_p4_behaviours():
+    """MD1-MD8 are in the notes a user reads."""
+    entry = _entry()
+    for needle in ("sets up the default folder", "secrets first, then tenant words", "the web administrator", "written by a newer version of the application",
+                   "The last backup failed", "keeps the missed-run clock", "49 hours", "8 days", "10 minutes"):
+        assert needle in entry, needle
+
+
+def test_the_credentials_table_on_the_site_says_backups_hold_them_too():
+    """P-M11."""
+    assert "Server backups hold them too, encrypted: anyone with a backup key can read them." in _read("website", "build", "pages.py")

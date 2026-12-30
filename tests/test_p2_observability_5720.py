@@ -313,7 +313,7 @@ def test_failure_then_50h_escalates_one_alert(env, tmp_path):
     rig.clock.t = env.clock_now
     rig.tick()
     a = rig.manager.state["open"][key]
-    assert a["severity"] == "Critical" and "No backup has finished for 2 days" in a["what"]
+    assert a["severity"] == "Critical" and "No backup has finished in the last 2 scheduled runs" in a["what"]
     assert [k for k in rig.manager.state["open"] if k.startswith("backup_result")] == [key]
 
 
@@ -395,6 +395,51 @@ def test_held_keys_do_not_resolve(env, tmp_path, monkeypatch):
     assert key in rig.manager.state["open"] and not [t for t in sink_texts(rig) if "[Resolved]" in t]
 
 
+def _schedule_off_good_manual_after_failure(env, tmp_path):
+    prep(env)
+    env.b.set_schedule(False, "02:00", "a@example.com")
+    shutil.rmtree(env.dest)
+    env.b.run_backup("manual")
+    rig = rig_for(tmp_path, env)
+    rig.clock.t = env.clock_now
+    rig.tick()
+    assert "backup_result|storage.backups.result" in rig.manager.state["open"]
+    os.mkdir(env.dest, 0o700)
+    assert env.b.run_backup("manual")["ok"]
+    rig.tick(60)                                                            # one pass later, not ten minutes
+    return [p[1]["text"] for p in rig.posts if p[1]["state"] == "resolved" and p[1]["condition"] == "backup_result"]
+
+
+def test_schedule_off_a_good_manual_backup_resolves_the_failed_alert_in_one_pass(env, tmp_path):
+    """Lab defect (P3 L2): with the schedule off, the alert closed about 10 minutes late."""
+    assert len(_schedule_off_good_manual_after_failure(env, tmp_path)) == 1
+
+
+def test_schedule_off_the_resolved_text_is_working_again_not_the_missed_backup_close(env, tmp_path):
+    """The text half needs lane A1's closer fix in backup.py (A3close only when no recent success explains the close)."""
+    resolved = _schedule_off_good_manual_after_failure(env, tmp_path)
+    assert len(resolved) == 1 and "Backups are working again: the backup at" in resolved[0] and "turned off" not in resolved[0]
+
+
+def test_turning_the_schedule_off_closes_the_missed_backup_alert_in_one_pass_as_plain_info_text(env, tmp_path):
+    """Design O7: A3 closes with its own text, no "[Resolved]" prefix, not at the alert's Critical severity (lab defect on 0db7277)."""
+    prep(env)
+    assert tick_at(env, utc(2026, 3, 1, 2, 5))                             # one good backup, then no more runs
+    rig = rig_for(tmp_path, env)
+    env.clock_now = utc(2026, 3, 3, 6, 0).timestamp()                    # 52 h after it
+    rig.clock.t = env.clock_now
+    rig.tick()
+    key = "backup_result|storage.backups.result"
+    assert rig.manager.state["open"][key]["severity"] == "Critical"
+    env.b.set_schedule(False, "02:00", "a@example.com")
+    rig.tick(60)                                                           # one pass, not ten minutes
+    assert key not in rig.manager.state["open"]
+    closes = [p for p in rig.posts if p[1]["state"] == "resolved" and p[1]["condition"] == "backup_result"]
+    assert len(closes) == 1
+    assert closes[0][1]["text"].startswith("Scheduled backups were turned off, so the missed-backup alert is closed.")
+    assert "[Resolved]" not in closes[0][1]["text"] and closes[0][1]["severity"] == "Info"
+
+
 def test_clear_text_used(env, tmp_path):
     prep(env)
     shutil.rmtree(env.dest)
@@ -423,6 +468,19 @@ def test_schedule_off_is_a_state_with_clear(env, tmp_path):
     for _ in range(3):
         rig.tick(11 * 60)
     assert len([t for t in sink_texts(rig) if "Scheduled backups are on again" in t]) == 1
+
+
+def test_the_schedule_off_alert_clears_in_the_pass_that_sees_the_schedule_on(env, tmp_path):
+    """Lab L2: an administrator's action is not a flap; the clear arrived 629 s late behind the 10-minute hold."""
+    prep(env)
+    env.b.set_schedule(False, "02:00", "a@example.com")
+    rig = rig_for(tmp_path, env)
+    rig.clock.t = env.clock_now
+    rig.tick()
+    assert len([t for t in sink_texts(rig) if "turned scheduled backups off" in t]) == 1
+    env.b.set_schedule(True, "02:00", "a@example.com")
+    rig.tick(60)
+    assert len([t for t in sink_texts(rig) if "Scheduled backups are on again" in t]) == 1, sink_texts(rig)
 
 
 def test_schedule_off_closes_the_missed_alert_with_its_own_text(env, tmp_path):
@@ -607,11 +665,11 @@ def test_a_job_that_never_ran_counts_from_the_later_of_start_and_schedule_on(tmp
     t0 = 1_800_000_000.0
     m = _fresh_monitor(tmp_path, monkeypatch, t0)
     m.start_up()
-    m.expect_job("backup", 86400, since=t0 + 3 * 86400)                  # the schedule was turned on later than the process started
+    m.expect_job("scheduled_refresh", 86400, since=t0 + 3 * 86400)                  # the schedule was turned on later than the process started
     m.tick(t0 + 4 * 86400)
-    assert _job_item(m, "backup")["state"] == "ok"                       # one day since it was turned on: not late
+    assert _job_item(m, "scheduled_refresh")["state"] == "ok"                       # one day since it was turned on: not late
     m.tick(t0 + 6 * 86400)
-    assert _job_item(m, "backup")["state"] == "warning"
+    assert _job_item(m, "scheduled_refresh")["state"] == "warning"
     m.reserve.release()
 
 
@@ -758,7 +816,7 @@ def test_expired_record_raises_a22(env, tmp_path):
     env.clock_now = rig.clock.t
     rows = {i["key"].rsplit(".", 1)[-1] + "." if False else i["key"].replace("storage.backups.", ""): i for i in env.b.health_items()}
     row = rows["records_undelivered.webhook"]
-    assert row["alert_cond"] == "backup_ops" and "1 backups have no sha256 record on Webhook" in row["alert_what"] and row["caps"] is True
+    assert row["alert_cond"] == "backup_ops" and "1 backup has no sha256 record on Webhook" in row["alert_what"] and row["caps"] is True
     assert [b for b in env.b.list_backups() if b["name"] == name][0]["record_not_delivered"] is True
     rig.post_error = None
     rig.tick()
@@ -942,8 +1000,7 @@ def test_a16_and_a6_use_the_catalogue_wording(env):
     assert env.b.start("manual", "a@example.com")[0]
     env.b._thread.join(60)
     a6 = _events(env, "backup.manual_repeat")
-    assert len(a6) == 1 and a6[0][0] == ("Back up now was used twice today. Extra backups in one day can push an older day's backup out of the kept set. "
-                                         "If you didn't expect this, check the Audit Log.")
+    assert len(a6) == 1 and a6[0][0] == ("Back up now was used twice today. If you didn't expect this, check the Audit Log.")
 
 
 def test_a1_text_is_the_catalogue_text_and_names_what_was_pruned(env):
@@ -990,7 +1047,7 @@ def test_every_backup_error_reason_is_in_reasons_and_a2(env):
     assert used and used <= set(backup.REASONS), sorted(used - set(backup.REASONS))
     prep(env)
     from server import backup_alerts as ba
-    own_row = {"keys_file_refused", "pq_unavailable", "state_unreadable", "destination_grant_refused", "paused", "busy"}
+    own_row = {"keys_file_refused", "pq_unavailable", "state_unreadable", "settings_newer", "destination_grant_refused", "paused", "busy"}
     for code in sorted(set(backup.REASONS) - {"running"}):                # "running" is only an answer to a second start, never a recorded failure
         env.b.state()["last_run"] = {"at": "2026-03-01T02:00:00Z", "ok": False, "reason": code, "text": "x", "trigger": "schedule", "attempt": 1, "step": "write"}
         if code == "busy":
@@ -1051,8 +1108,8 @@ def test_restored_server_without_channel_sends_nothing_then_one_a15_on_save(env,
     tick_at(env, utc(2026, 3, 1, 0, 40))
     a15 = _events(env, "backup.restored")
     assert len(a15) == 1 and a15[0][3] is False
-    assert a15[0][0] == ("This server was restored from a backup made on Dec 28 (OCW 5.71.0). Alert channels are not part of a backup: check them in Settings > Alerting. "
-                         "Backup keys are not part of a backup either: add and check them on the server.")
+    assert a15[0][0] == ("This server was restored from a backup made on Dec 28 (OCW 5.71.0). Alert channels and backup keys are not part of a backup: "
+                         "check the channels in Settings > Alerting, add and check the keys on the server, then turn the schedule on.")
     assert "canary-source-host" not in json.dumps(env.logs) + json.dumps(env.notices)
     tick_at(env, utc(2026, 3, 1, 0, 45))
     assert len(_events(env, "backup.restored")) == 1                     # exactly one
@@ -1090,8 +1147,8 @@ def test_a15_fields_are_shape_checked(env):
 
 
 # ------------------------------------------------------------------------------------------------------------------ A17
-def _history(env, change, names, req="req-1", truncated=False, count=None):
-    rec = {"at": "2026-03-01T01:00:00Z", "change": change, "req": req, "count": len(names) if count is None else count, "names": names,
+def _history(env, change, names, req="req-1", truncated=False, count=None, at="2026-03-01T01:00:00Z"):
+    rec = {"at": at, "change": change, "req": req, "count": len(names) if count is None else count, "names": names,
            "names_truncated": truncated, "key": None, "actor": "cli:admin", "actor_uid": 1000, "loginuid": "1000"}
     if change == "backup.deleted":
         rec["bytes_freed"] = 10
@@ -1119,7 +1176,7 @@ def test_files_gone_with_a_root_line_is_a17a(env):
     tick_at(env, utc(2026, 3, 4, 0, 35))
     ev = _events(env, "backup.deleted_seen")
     assert len(ev) == 1 and ev[0][1] == "Warning" and ev[0][3] is False
-    assert ev[0][0].startswith("1 backups were deleted on the server with the delete command (") and "newest good" not in ev[0][0]
+    assert ev[0][0].startswith("1 backup was deleted on the server with the delete command (") and "newest good" not in ev[0][0]
     assert ev[0][0].endswith("Copies kept elsewhere are not touched. If you didn't expect this, check the Audit Log.")
     seen = [d for a, d in env.events if a == "backup.files_gone_seen"]
     assert seen and seen[0]["with_root_record"] == "yes" and seen[0]["names"] == [names[0]]
@@ -1130,7 +1187,7 @@ def test_files_gone_with_a_root_line_is_a17a(env):
 def test_an_interrupted_delete_request_still_covers_its_names(env):
     names = _three_backups(env)
     os.unlink(os.path.join(env.dest, names[0]))
-    _history(env, "backup.delete_requested", [names[0]])                 # the child died before the result line
+    _history(env, "backup.delete_requested", [names[0]], at="2026-03-04T00:31:00Z")      # the child died before the result line; the request is minutes old
     tick_at(env, utc(2026, 3, 4, 0, 35))
     assert len(_events(env, "backup.deleted_seen")) == 1 and not _events(env, "backup.files_gone")
 
@@ -1141,7 +1198,7 @@ def test_files_gone_without_root_line_is_a17b(env):
     tick_at(env, utc(2026, 3, 4, 0, 35))
     ev = _events(env, "backup.files_gone")
     assert len(ev) == 1 and ev[0][1] == "Warning" and ev[0][3] is False
-    assert ev[0][0].startswith("1 backup files are gone from the backup folder and OCW did not remove them (")
+    assert ev[0][0].startswith("1 backup file is gone from the backup folder and OCW did not remove them (")
     assert [d for a, d in env.events if a == "backup.files_gone_seen"][0]["with_root_record"] == "no"
     env.notices.clear()
     os.unlink(os.path.join(env.dest, names[-1]))                         # the newest good backup
@@ -1310,7 +1367,7 @@ def test_dead_updater_watcher_is_a_critical_row_and_one_alert_that_clears(mon):
     mon.ready_fn = lambda: None
     mon.start_up()
     _run_minutes(mon, 1)
-    assert "updater.watcher" not in {i["key"] for s in mon.system_health()["sections"] for i in s["items"]}      # no file: no row
+    assert _item(mon, "updater.watcher")["state"] == "off"      # no file yet: an Info row, not silence (5.72.0 P4)
     for ready in ({"path_unit_active": "stopped", "upgrade_service": "ok"}, {"path_unit_active": "active", "upgrade_service": "failed"},
                   {"path_unit_active": "stopped", "upgrade_service": "failed"}):
         mon.ready_fn = lambda r=ready: dict(r)
@@ -1318,7 +1375,7 @@ def test_dead_updater_watcher_is_a_critical_row_and_one_alert_that_clears(mon):
         it = _item(mon, "updater.watcher")
         assert it["state"] == "critical" and it["label"] == "Updater watcher"
         assert it["reading"].startswith("The updater's watcher is not running") and "Upgrades and storage checks stop until it runs." in it["reading"]
-        assert it["what_to_do"] == "On the server, run: sudo ocw-updater status"
+        assert it["what_to_do"] == "On the server, run:\nsudo ocw-updater status"
     mon.ready_fn = lambda: {"path_unit_active": "active", "upgrade_service": "ok"}
     mon.tick(mon.clock_obj.advance(900))
     assert _item(mon, "updater.watcher")["state"] == "ok"
@@ -1402,3 +1459,114 @@ def test_a_failed_backup_is_in_the_bell_until_the_next_good_run(env, hosted, mon
     os.mkdir(env.dest, 0o700)
     assert env.b.run_backup("manual")["ok"] is True
     assert not [m for m in bell()["messages"] if "backup" in m]
+
+
+# ------------------------------------------------------------------------------------------------------------------ lab O9: the key-file clear says A9's own words, in the next pass
+def test_a9_clear_is_a9s_own_text_with_the_key_file_version_and_arrives_in_the_next_pass(env, tmp_path):
+    """Design 5.3 (b) names a detection bound of the 5-minute key-file read and 5.4 says a provider that holds the fact that ends an alert closes
+    it in that pass; so the clear is the read that sees the file accepted, plus one alert pass (30 s), not the 15-minute health pass and the clean hold."""
+    prep(env)
+    rig = rig_for(tmp_path, env)
+    env.ctx.alert_open = lambda key: key in rig.manager.open_keys()      # the server wires the same lookup
+    rig.clock.t = env.clock_now
+    refuse_key_file(env)
+    rig.tick(60)
+    assert [t for t in sink_texts(rig) if "Backups are paused: the backup key file" in t], sink_texts(rig)
+    accept_key_file(env)
+    rig.tick(30)
+    resolved = [p[1]["text"] for p in rig.posts if p[1]["state"] == "resolved"]
+    assert len(resolved) == 1 and "Backups are no longer paused: the key file is accepted again (key file version " in resolved[0], resolved
+    assert "Backups are paused" not in resolved[0]
+
+
+def test_every_row_with_a_clear_text_sends_that_text_when_it_closes(tmp_path):
+    """Walks the alert table: for each row that carries a clear text of its own, open it through the alert manager, let it go clean, and the
+    resolved message holds that clear text (not the open text)."""
+    from test_obs_alerts_5590 import Rig
+    from server import backup_alerts as ba
+    vals = dict(words="the folder is a link", time="Dec 29, 02:00 UTC", reason="the disk", last="never", next="later", todo="x", minutes=5,
+                channel="Webhook", count=3, errno_word="no such file or directory", version=4)
+    cases = [("file", "A9"), ("state", "A19"), ("pq", "A25"), ("destination.grant", "A13"), ("marker_untrusted", "marker_untrusted"),
+             ("pause_unknown", "pause_unknown"), ("destination.readonly", "A12"), ("destination.unknown", "folder_unknown"), ("grant_unchecked", "A14"),
+             ("prune_failed", "A18"), ("staging", "staging"), ("tick_failing", "A23"), ("records_undelivered.webhook", "A22"),
+             ("no_notice.webhook", "A20"), ("health_failed", "rows_raise"), ("schedule_off", "A5")]
+    walked = []
+    for tail, aid in cases:
+        fields = ba.row_alert(tail, aid, reason_code=("x" if tail in ("file", "state", "destination.grant") else None), **vals)
+        if not fields or not fields.get("clear_text"):
+            continue                                                        # a closer names the clear text (A2, A3, A4, A21)
+        r = Rig(tmp_path / ("c-" + tail.replace(".", "-")))
+        item = {"key": "storage.backups." + tail, "label": "Backups", "state": "critical", "reading": "open", "what_to_do": "fix", "checked_at": "c1"}
+
+        class Src(type(r.source)):
+            on = True
+
+            def health(self):
+                return {"sections": [{"key": "storage", "items": [dict(item, checked_at="c%d" % self.n)]}]} if self.on else {"sections": [{"key": "storage", "items": []}]}
+
+            def alert_meta(self):
+                return {"items": {item["key"]: fields} if self.on else {}, "hold": [], "close": {}}
+        r.source.__class__ = Src
+        for _ in range(4):
+            r.source.n += 1
+            r.tick(6 * 60)                                                  # long enough for the conditions that wait out a sustain period
+        assert r.manager.state["open"], tail
+        r.source.on = False
+        for _ in range(3):
+            r.source.n += 1
+            r.tick(11 * 60)
+        resolved = [p[1]["text"] for p in r.posts if p[1]["state"] == "resolved"]
+        clear = fields["clear_text"]
+        assert len(resolved) == 1 and clear.rstrip(".") in resolved[0], (tail, aid, resolved)
+        walked.append(aid)
+    assert len(walked) >= 12, walked
+
+
+# ------------------------------------------------------------------------------------------------------------------ lab item 13: a failed prune is not "backups disappeared"
+def test_a_prune_that_fails_part_way_does_not_look_like_files_lost_outside_the_app(env, monkeypatch):
+    """Two old backups are due for removal; the unlink of the second is refused. The first is gone because this app removed it: the next
+    check must not report it as deleted by someone else (A17b, Critical or Warning). The failure itself is the pruning row (A18)."""
+    names = _three_backups(env)
+    for _ in range(2):
+        env.clock_now += 86400
+        assert env.b.run_backup("manual")["ok"]
+    names = env.names()
+    env.store.set_keep(3, tb.ACTOR)
+    env.clock_now += 86400
+    tick_at(env, utc(2026, 3, 6, 0, 1))
+    env.clock_now = utc(2026, 3, 9, 0, 0).timestamp()
+    real = os.unlink
+    doomed = os.path.join(env.dest, names[0])      # pruning goes newest first, so names[1] is removed before this refusal
+
+    def refuse(path, *a, **k):
+        if os.fspath(path) == doomed:
+            raise PermissionError(13, "refused")
+        return real(path, *a, **k)
+    monkeypatch.setattr(os, "unlink", refuse)
+    with pytest.raises(PermissionError):
+        env.b.prune()
+    monkeypatch.setattr(os, "unlink", real)
+    assert not os.path.exists(os.path.join(env.dest, names[1])), "the first old backup was removed by the app"
+    env.notices.clear()
+    tick_at(env, utc(2026, 3, 9, 0, 5))
+    assert not _events(env, "backup.files_gone") and not _events(env, "backup.deleted_seen"), env.notices
+    assert not [d for a, d in env.events if a == "backup.files_gone_seen"]
+
+
+# ------------------------------------------------------------------------------------------------------------------ count words: one and many
+@pytest.mark.parametrize("n,one", [(1, True), (2, False), (3, False)])
+def test_every_count_bearing_alert_text_reads_right_for_one_and_many(n, one):
+    from server import backup_alerts as ba
+    from server import obs_alerts
+    texts = [ba.render("A22", count=n, channel="Webhook")[0], ba.render_event("A17a", k=n, size="1 KB", newest=""),
+             ba.render_event("A17b", k=n, size="1 KB"), ba.render_event("bound", n=n),
+             obs_alerts._one_change(obs_alerts.BOUND_TEXT.format(n=n), n)]
+    joined = " | ".join(texts)
+    for t in texts:
+        assert t.startswith("%d " % n), t
+    if one:
+        for bad in ("1 backups", "backups were", "files are", "have no sha256", "messages expired", "changes of this kind"):
+            assert bad not in joined, (bad, joined)
+        assert "1 backup has no" in joined and "1 backup was deleted" in joined and "1 backup file is gone" in joined and "1 more change of this kind" in joined
+    else:
+        assert "backups have no sha256" in joined and "backups were deleted" in joined and "backup files are gone" in joined and "more changes of this kind" in joined
