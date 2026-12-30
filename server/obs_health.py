@@ -1553,8 +1553,9 @@ class HealthMonitor(object):
             else:
                 self._set(key, label, "updater", "off", "The updater reports its readiness after its next run.", now=now)
             return
-        if doc.get("inbox_ok") == "bad":
-            self._set(key, label, "updater", "critical", "The updater's inbox for requests from this page can't be used.", todo, now, logs_filter="component=updater")
+        if doc.get("inbox_ok") in READY_INBOX_PROBLEMS:
+            self._set(key, label, "updater", "critical", "The updater's inbox for requests from this page can't be used (%s). Requests from this page wait until it is put right."
+                      % READY_INBOX_PROBLEMS[doc["inbox_ok"]], todo, now, logs_filter="component=updater")
             return
         written = doc.get("written_at")
         if isinstance(written, int) and not isinstance(written, bool):
@@ -2045,7 +2046,10 @@ RESULT_ROW_JOBS = frozenset({"backup"})
 READY_MAX_BYTES = 16 << 10
 READY_WORDS = {"path_unit_active": ("active", "stopped", "off", "unknown"), "upgrade_service": ("ok", "failed", "unknown"),
                "backup_grant": ("none", "written", "remade", "unchanged", "removed", "refused", "not_reconciled", "reload_failed"),
-               "inbox_ok": ("ok", "repaired", "bad", "unknown"), "due_timer": ("active", "stopped", "off", "unknown")}
+               "inbox_ok": ("ok", "missing", "wrong_owner", "wrong_mode", "unsafe", "unknown"), "due_timer": ("active", "stopped", "off", "unknown")}
+# What the inbox words mean on the row (the words are the ones root's `ensure_inbox` writes; a test holds the two lists together).
+READY_INBOX_PROBLEMS = {"missing": "the folder is missing", "wrong_owner": "the folder belongs to the wrong account",
+                        "wrong_mode": "the folder has the wrong permissions", "unsafe": "the folder is not a plain folder"}
 READY_STALE_WARN_S = 49 * 3600       # two missed daily runs
 READY_STALE_CRIT_S = 8 * 86400       # the interval root writes into the file (`stale_after_s`)
 READY_FUTURE_S = 300                 # a written_at further ahead than this is not believed

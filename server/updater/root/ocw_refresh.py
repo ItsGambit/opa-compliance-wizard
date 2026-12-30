@@ -1006,6 +1006,12 @@ READY_NAME = "updater-ready.json"
 READY_STALE_S = 8 * 86400            # the application raises a Warning when the file is older than this while the due timer is on
 READY_SCHEMA = 1
 GRANT_WORDS = ("none", "written", "remade", "unchanged", "removed", "refused", "not_reconciled", "reload_failed")
+# Every word the readiness record can carry, per field: the one list the writer's tests and the application's reader are checked against
+# (tests/test_p4b_watcher_5720.py), so a word added here that the page does not read fails a test.
+UNIT_WORDS = ("active", "stopped", "off", "unknown")
+READY_WORDS = {"inbox_ok": ("ok", "missing", "wrong_owner", "wrong_mode", "unsafe", "unknown"),
+               "path_unit_active": UNIT_WORDS, "due_timer": UNIT_WORDS, "upgrade_service": ("ok", "failed", "unknown"),
+               "backup_grant": GRANT_WORDS}
 _PLAIN_VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\Z")
 
 

@@ -8,6 +8,10 @@ import pytest
 
 from test_obs_health_5590 import mon, _item, _run_minutes      # noqa: F401  (the monitor fixture and its helpers)
 from test_obs_alerts_5590 import Rig
+import updater_fakes  # noqa: F401  (puts the root updater's folder on the path)
+import ast
+import inspect
+import ocw_refresh
 from server import obs_alerts, obs_health
 
 OK_DOC = {"state": "ok", "path_unit_active": "active", "upgrade_service": "ok"}
@@ -99,17 +103,36 @@ def test_p4b_a_request_waiting_behind_a_running_upgrade_is_not_critical_and_coun
 
 
 # -- N6: inbox_ok ---------------------------------------------------------------------------------------------------------------------
-def test_p4b_an_inbox_the_updater_cannot_put_right_is_a_critical_row_and_an_alert(mon, tmp_path):
-    doc = dict(OK_DOC, inbox_ok="bad")
+def test_p4b_contract_every_word_root_writes_is_a_word_the_page_reads():
+    """The writer's own vocabulary (ocw_refresh.READY_WORDS) against the reader's (obs_health.READY_WORDS), field by field: a word root can write
+    that the page drops would be read as "unknown" and raise nothing (CR-1)."""
+    assert set(ocw_refresh.READY_WORDS) >= set(obs_health.READY_WORDS)
+    for field, reads in obs_health.READY_WORDS.items():
+        missing = set(ocw_refresh.READY_WORDS[field]) - set(reads)
+        assert not missing, (field, sorted(missing))
+        assert set(reads) <= set(ocw_refresh.READY_WORDS[field]), (field, "the page reads words root never writes")
+
+
+def test_p4b_contract_the_writer_constant_holds_every_inbox_word_ensure_inbox_returns():
+    tree = ast.parse(inspect.getsource(ocw_refresh.ensure_inbox).lstrip())
+    literals = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                and n.value in {"ok", "missing", "wrong_owner", "wrong_mode", "unsafe", "unknown"}}
+    assert literals == set(ocw_refresh.READY_WORDS["inbox_ok"]) == {"ok", "missing", "wrong_owner", "wrong_mode", "unsafe", "unknown"}
+
+
+@pytest.mark.parametrize("word,what", [("missing", "is missing"), ("wrong_owner", "belongs to the wrong account"),
+                                       ("wrong_mode", "has the wrong permissions"), ("unsafe", "is not a plain folder")])
+def test_p4b_an_inbox_the_updater_cannot_put_right_is_a_critical_row_and_an_alert(mon, tmp_path, word, what):
+    doc = dict(OK_DOC, inbox_ok=word)
     _watch(mon, lambda: dict(doc, written_at=int(mon.clock_obj.t)))
     mon.start_up()
     r = _rig_on(mon, tmp_path)
     _run_minutes(mon, 16)
     it = _item(mon, "updater.watcher")
-    assert it["state"] == "critical" and "inbox" in it["reading"] and "sudo ocw-updater status" in it["what_to_do"]
+    assert it["state"] == "critical" and "inbox" in it["reading"] and what in it["reading"] and "sudo ocw-updater status" in it["what_to_do"]
     _tick_both(mon, r, 40)
     assert len(_watcher_posts(r)) == 1
-    doc["inbox_ok"] = "repaired"
+    doc["inbox_ok"] = "ok"
     _run_minutes(mon, 16)
     assert _item(mon, "updater.watcher")["state"] == "ok"
 
