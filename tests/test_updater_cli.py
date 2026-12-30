@@ -11,6 +11,7 @@ import pytest
 
 import updater_fakes as uf
 import ocw_cli
+import ocw_refresh
 import ocw_trust
 from updater_fakes import act
 
@@ -398,3 +399,58 @@ def test_follow_keeps_waiting_for_a_request_that_has_not_been_taken_yet(m, capsy
     cfg.fast = True                              # one pass only
     assert ocw_cli.follow(_A(), cfg, m.host, cid) == ocw_cli.EXIT_OK
     assert "still running" in capsys.readouterr().err
+
+
+# --- CR2-1: `ocw-updater status` names the inbox's real state, in the page's words, with what fixes it ---------------------------
+
+def _break_inbox(m, monkeypatch, word):
+    monkeypatch.setattr(act.Cfg, "ids", lambda self: (os.getuid(), os.getgid()))     # the application account is the test's own
+    requests = m.data / "upgrade" / "inbox" / "requests"
+    for d in (requests, requests.parent):
+        os.chmod(d, 0o700)
+    if word == "missing":
+        requests.rmdir()
+    elif word == "wrong_mode":
+        os.chmod(requests, 0o755)
+        os.chmod(requests.parent, 0o700)
+    elif word == "wrong_owner":
+        os.chmod(requests, 0o700)
+        os.chmod(requests.parent, 0o700)
+        monkeypatch.setattr(act.Cfg, "ids", lambda self: (os.getuid() + 1, os.getgid()))
+    elif word == "unsafe":
+        other = m.root / "elsewhere"
+        other.mkdir()
+        requests.rmdir()
+        os.symlink(other, requests)
+
+
+@pytest.mark.parametrize("word,words,fix", [
+    ("missing", "the folder is missing", "sudo ocw-updater refresh-updater"),
+    ("wrong_owner", "the folder belongs to the wrong account", "sudo ocw-updater refresh-updater"),
+    ("wrong_mode", "the folder has the wrong permissions", "sudo ocw-updater refresh-updater"),
+    ("unsafe", "the folder is not a plain folder", "remove it, then run: sudo ocw-updater refresh-updater")])
+def test_status_names_the_inbox_state_in_the_pages_words_and_what_fixes_it(m, monkeypatch, capsys, word, words, fix):
+    _break_inbox(m, monkeypatch, word)
+    assert cli(m, "status") == 0
+    out = capsys.readouterr().out
+    line = next(ln for ln in out.splitlines() if ln.startswith("updater "))
+    assert "NOT READY" in line and "inbox present" not in line
+    assert f"inbox: {words}" in out and fix in out
+    from server import obs_health
+    assert obs_health.READY_INBOX_PROBLEMS[word] == words == ocw_refresh.INBOX_PROBLEM_TEXT[word], "the page and the command say the same words"
+    assert cli(m, "status", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["updater"]["inbox_state"] == word
+
+
+def test_status_with_a_good_inbox_says_present_and_changes_nothing(m, monkeypatch, capsys):
+    _break_inbox(m, monkeypatch, "none")
+    assert cli(m, "status") == 0
+    out = capsys.readouterr().out
+    assert "inbox present" in out and "inbox:" not in out
+
+
+def test_every_inbox_problem_word_has_words_and_a_fix_and_the_page_uses_the_same():
+    from server import obs_health
+    problems = set(ocw_refresh.READY_WORDS["inbox_ok"]) - {"ok", "unknown"}
+    assert set(ocw_refresh.INBOX_PROBLEM_TEXT) == set(ocw_refresh.INBOX_FIX_TEXT) == set(obs_health.READY_INBOX_PROBLEMS) == problems
+    assert dict(ocw_refresh.INBOX_PROBLEM_TEXT) == dict(obs_health.READY_INBOX_PROBLEMS)

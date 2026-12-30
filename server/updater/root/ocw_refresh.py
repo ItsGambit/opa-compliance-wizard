@@ -1042,12 +1042,27 @@ def _put_dir_right(path, uid, gid):
         os.close(fd)
 
 
-def ensure_inbox(cfg):
+# What each inbox word means and what puts it right, in the words the application's System health page uses (server/obs_health.py,
+# READY_INBOX_PROBLEMS; a test holds the two together). `refresh-updater` puts the folder right because it runs `ensure_inbox` as root;
+# a link or file where the folder should be is never touched, so it is removed by hand first.
+INBOX_PROBLEM_TEXT = {"missing": "the folder is missing", "wrong_owner": "the folder belongs to the wrong account",
+                      "wrong_mode": "the folder has the wrong permissions", "unsafe": "the folder is not a plain folder"}
+INBOX_FIX_TEXT = {"missing": "sudo ocw-updater refresh-updater", "wrong_owner": "sudo ocw-updater refresh-updater",
+                  "wrong_mode": "sudo ocw-updater refresh-updater",
+                  "unsafe": "remove it, then run: sudo ocw-updater refresh-updater"}
+
+
+def inbox_look(cfg):
+    """The inbox's state without changing anything (what `status` reports): the word `ensure_inbox` would return."""
+    return ensure_inbox(cfg, repair=False)[0]
+
+
+def ensure_inbox(cfg, repair=True):
     """The inbox folders, as the installer makes them (the application account's, mode 0700). Missing ones are made; a wrong owner or mode is put
     back (`_put_dir_right`). Returns ("ok" | "missing" | "wrong_owner" | "wrong_mode" | "unsafe" | "unknown", repaired) where repaired is True when
     something was changed. Only root repairs; anyone else only looks."""
     uid, gid = cfg.ids()
-    can_fix = _is_root() and uid is not None
+    can_fix = repair and _is_root() and uid is not None
     repaired = False
     word = "ok"
 

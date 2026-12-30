@@ -208,6 +208,7 @@ def collect_status(cfg):
             "latest": uc.get("latest_version"), "latest_checked": uc.get("last_check_at"), "staged": staged, "schedule": sched,
             "updater": {"activator": act.ACTIVATOR_VERSION, "release": act.updater_release(cfg), "installer": cfg.install_sh_version or None,
                         "install_method": cfg.install_method or None, "inbox_exists": inbox,
+                        "inbox_state": ocw_refresh.inbox_look(cfg) if inbox is not None else None,
                         "files_version": cfg.updater_files_version or None, "self_refresh": cfg.self_refresh,
                         "refresh": {"journal": journal, "state": ocw_refresh.read_state(cfg)},
                         "stage_unit": os.path.exists("/etc/systemd/system/ocw-stage@.service")},
@@ -327,9 +328,12 @@ def cmd_status(a, cfg, host):
         print(f"updater        not readable (run as root)    {installer}, " + (f"code release {u['release']}, " if u.get("release") else "") +
               f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}")
     else:
-        print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] else 'NOT READY'}    {installer}, "
+        print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] and u.get('inbox_state') in (None, 'ok') else 'NOT READY'}    {installer}, "
               + (f"code release {u['release']}, " if u.get("release") else "") +
-              f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}, inbox {'present' if u['inbox_exists'] else 'MISSING'}")
+              f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}, inbox {'present' if u['inbox_exists'] and u.get('inbox_state') in (None, 'ok') else 'NOT USABLE' if u['inbox_exists'] else 'MISSING'}")
+        word = u.get("inbox_state")
+        if word in ocw_refresh.INBOX_PROBLEM_TEXT:
+            print(f"               inbox: {ocw_refresh.INBOX_PROBLEM_TEXT[word]}. To put it right: {ocw_refresh.INBOX_FIX_TEXT[word]}")
     rf = u.get("refresh") or {}
     rs = rf.get("state") or {}
     refresh_line = (f"installer {u.get('installer') or 'not recorded'}, updater files {u.get('files_version') or 'not recorded'}, "
