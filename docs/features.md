@@ -855,6 +855,54 @@ protection of its own; keep it in your backups ([Hosting](hosting.md#backups-and
 
 System health has a Storage section that says whether the storage under the archive is Encrypted, Not encrypted or Can't tell, with the method or the reason and the path-by-path detail. Settings > Storage records a declaration that the platform encrypts it and sets the optional "Require encrypted storage". The first administrator sign-in after an install or upgrade on storage that is not Encrypted asks for an acknowledgement. Evidence package cover sheets have a "Storage of the archive" section. System health also has a Platform support item that warns about 3 months before the operating system or Python stops getting security fixes. See [Hosting: Storage encryption](hosting.md#storage-encryption-5690) and [Supported platforms](supported-platforms.md).
 
+### Encrypted backups (5.72.0)
+
+OCW makes its own encrypted backups on a schedule, and a restore stages and checks one before anything live is touched. Backups are off after an upgrade until an administrator adds a backup key on the server and turns the schedule on. The first-run steps, the key tools and the lost-key and exposed-key runbooks are in [Hosting: Backups and restore](hosting.md#backups-and-restore); every alert, notice and failure cause is in [Monitoring](monitoring.md); each refusal is in [Troubleshooting](troubleshooting.md#encrypted-backups-5720). Each item below is numbered (B1 to B34) so a later release can be counted against it.
+
+**The backup job**
+- **B1.** One encrypted file per backup, `ocw-backup-<UTC time>.tar.gz.age`: the archive (checked by SQLite first), the audit log, the small settings files, the keyring and a filtered settings file, and a manifest with each part's sha256. It is written as `.partial`, read back from disk, and only then renamed.
+- **B2.** Encryption goes only to post-quantum hybrid keys (`age1pq1...`) that are in root's key file, valid and checked in the app. Older X25519 and SSH keys are refused with a plain message.
+- **B3.** Every finished backup sends a **Backup made** notice (name, size, sha256) to every alert channel, outside the alert caps. The notice is the record of the file; check a file's sha256 against it before opening the file.
+- **B4.** A failed scheduled backup is retried up to three more times within 24 hours (1, 3 and 7 hours after the first try), then one alert stays open and becomes Critical after 50 hours without a good backup. It clears itself with "Backups are working again".
+- **B5.** Kept backups: "Keep N" counts daily backups (3 to 365). The newest backup of each of the newest N UTC days is kept, and other backups of a day go once they are 24 hours old. A file moved off the server takes no slot and causes no deletion.
+- **B6.** Back up now runs from the web up to 3 times per UTC day. The second run warns every channel.
+- **B7.** Backups gone from the folder are reported (a Warning when root's delete record names them, Critical when the newest good backup is among them); a folder that cannot be listed is a System health row, never a deletion.
+
+**Settings > Backups** (administrators only, behind the settings unlock)
+- **B8.** Backup keys: label, fingerprint, who added it and when, and a state of Waiting for its check, Checked or Not usable.
+- **B9.** Add-a-key helper: checks a pasted public key live (post-quantum, not X25519, not SSH, not cut off) and a label of 1 to 60 characters, shows the 8-key limit, and builds the add command and the fingerprint command. It never changes anything on the server.
+- **B10.** Possession check of a key: download a check file, open it on your own computer with the private key, type the code (5 tries, 24 hours).
+- **B11.** Real-backup check: open a whole recent backup (or a quick check) on your own computer, type the code, and the page records the date. The 180-day reminder counts only whole checks.
+- **B12.** Backup folder: shown, with the command that changes it. It is changed on the server only.
+- **B13.** Schedule: daily time in UTC, turn on (refused with a reason when no key is checked or backups are paused), turn off (confirmed, every administrator alerted).
+- **B14.** Keep N: raise from the page (number above N, at most 365); lowering is a command on the server.
+- **B15.** The backups list: time, size, full sha256, how many keys can open it, result and read-back; Delete shows the server command and never deletes from the page.
+- **B16.** Back up now, with a busy state and the reason when refused.
+- **B17.** Backup made notice: turn on or off per alert channel (turning off asks first and is audited).
+- **B18.** Restore-drill record: record the date of a restore drill.
+- **B19.** Pause and failure states, each a red note with its cause and one command: key file missing, settings file lost, written by a newer version, folder refused at the last upgrade, upgrade record open to other accounts, folder permission not checked, folder could not be checked, archive part unreadable, encryption library cannot make post-quantum backups, out of space.
+- **B20.** Every change on the page asks for a fresh approval (step-up) and writes an audit line.
+
+**Commands on the server** (root, `sudo ocw-updater ...`; each change is typed-confirmed, audited and written to a history file)
+- **B21.** `backup-key list` (with `--ack-serial` to acknowledge a rolled-back key file), `backup-key add --file <key.pub> --label <text>` and `backup-key remove <fingerprint>` (with `--stop-backups`).
+- **B22.** `backup-destination set <folder>`: names the folder, holds it to the folder rules, and gives the service write access to that one folder (a systemd setting). `backup-key add` does the same for the default folder on a first run.
+- **B23.** `backup keep <N>` (lowering asks for `LOWER`) and `backup delete <names>` or `--key <fingerprint>` (asks for `DELETE`).
+- **B24.** `check-backup-library`: prints `ok` or why the server cannot make post-quantum backups.
+- **B25.** `restore-prepare`: stages a backup into a private folder and checks every file against the manifest before anything live is touched. Forms: `--from-tar - --sha256 <sha256>` (the ssh-pipe one-liner), `<file> --identity-from-tty`, and `--from-pipe`. A mistyped key prints one `refused at identity` line.
+- **B26.** `status` shows a "backup state" line (schedule, last ok, last try and its reason, a backup running now).
+
+**Alerts, health and reporting**
+- **B27.** System health rows in the Storage section for each backup state, each carrying its own alert, so the page and the alerts agree; a backup folder row in the storage detail.
+- **B28.** The bell shows "The last backup failed" until the next good backup.
+- **B29.** A restored server raises one Warning on its first start (when the backup was made and its version).
+- **B30.** Updater watcher row on System health (readiness older than 49 hours is a Warning, older than 8 days Critical, plus stopped unit and failed last run).
+- **B31.** Self-check and alert-loop watchdog, alert queue expiry, and `/healthz?strict=1` (503 while degraded; plain `/healthz` unchanged).
+- **B32.** Evidence package cover sheet row "Encrypted backups" and the additive `backup` object in the manifest; never a statement that a backup can be restored.
+- **B33.** Settings > Alerting email section is headed "Email".
+- **B34.** Backups appear in the command menu search.
+
+**Parity with 5.71.0.** Every item of this file is counted as kept, changed, new, removed or lost, and lost must be 0. For 5.72.0: **kept** is every section of this file above this one (nothing in them was edited); **changed** is System health (backup rows, B27 to B31), Settings > Alerting (B33, the alert redaction order) and the evidence package cover sheet (B32); **new** is B1 to B34; **removed** is four things that are not user features (the test-only switches in the application and the root command line, the direct per-event Warnings that became System health rows, the folder name in one alert and in change rows, the exclusive-box line in the suite recipe); **lost** is 0. The check was a code-and-test comparison (no file deleted, no test deleted, no settings section removed), not a walk of every screen.
+
 ### System health, Logs and alerts (5.59.0)
 
 Three pages for administrators, none of which needs the Settings unlock (the unlock is kept in the archive, and these pages have to work

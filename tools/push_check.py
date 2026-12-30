@@ -3,6 +3,7 @@
 
 Two checks, over every commit in a pushed range (added lines, file names, commit messages), and over branch and tag names and tag messages:
   words   the private list ~/.config/private-words/terms.txt (never in a repository, never printed). Missing, empty or unreadable list: FAIL.
+  secrets age private keys and PEM private-key headers in added lines (always on, no allow file needed, cannot be allowed).
   shapes  email addresses, IP addresses, Okta org addresses, Okta/OPA ids, host names, account names and quoted examples that name a person.
           Runs where the repository holds tools/push_check_allow.txt. Needs no list, so it also runs in public CI.
 A finding is "commit, place, rule" only, never the matched text.
@@ -126,6 +127,17 @@ HOST_NAME = re.compile(r"(?<![\w.-])(?!(?:server|example|demo|test)[-_])[a-z]{2,
 ACCOUNT_NAME = re.compile(r"(?<![\w.])(?:[a-z]{1,4}_(?:admin|adm|svc)_[a-z0-9]+|[a-z]+_(?:admin|adm|svc)_shared)(?![\w(]|\.\w)")
 NAMED_PERSON = re.compile(r"[\"“]([A-Z][a-z]{2,}) ([A-Z][a-z]{2,}) (?:is |was |has )?(?:requesting|requested|approved|denied|logged|signed|connected|added|removed|created|deleted)\b")
 NOT_A_NAME = {"Access", "Admin", "Example", "Doe", "Log", "Okta", "System", "Server", "Policy", "Request", "Group", "User", "Settings", "The", "This", "Privilege", "Advanced"}
+
+
+SECRET_SHAPES = [
+    ("age-secret-key", re.compile(r"AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{50,}", re.I)),
+    ("private-key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+]
+
+
+def secrets_in(line):
+    """[rule] for one line (a rule once per line). Only the rule name is ever reported, never the matched text."""
+    return [rule for rule, rx in SECRET_SHAPES if rx.search(line)]
 
 
 def patterned(value):
@@ -281,6 +293,9 @@ class Checker:
         if self.words:
             for line, number in sorted(word_hits(lines, added, self.words)):
                 self.findings.append("%s%s: private word #%d" % (label, line, number))
+        for line in sorted(added):                          # secrets: always checked, never allowed
+            for rule in secrets_in(lines[line - 1]):
+                self.findings.append("%s%s: secret (%s)" % (label, line, rule))
         if self.allow is not None:
             for line in sorted(added):
                 for rule, value in shapes_in(lines[line - 1], line in prose):
@@ -297,6 +312,8 @@ class Checker:
             number = matches_word(value, self.words)
             if number:
                 self.findings.append("%s: private word #%d" % (what, number))
+        for rule in secrets_in(value):
+            self.findings.append("%s: secret (%s)" % (what, rule))
         if self.allow is not None:
             for rule, found in shapes_in(value, False):
                 if not allowed(self.allow, rule, "NAME", found):

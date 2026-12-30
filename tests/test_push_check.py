@@ -251,3 +251,32 @@ def test_the_installed_hook_runs_the_check_and_the_repositorys_own_hook(repo, tm
     repo.commit("bad", {"b.txt": HOST + "\n"})
     refused = push()
     assert refused.returncode != 0 and "private word #2" in refused.stderr and marker.exists()      # both ran
+
+
+def _fake_age_key():
+    return "AGE-SECRET-KEY-" + "PQ-1" + "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L" * 2
+
+
+def _fake_pem_header():
+    return "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----"
+
+
+@pytest.mark.parametrize("rule, line", [
+    ("age-secret-key", "key " + _fake_age_key()),
+    ("age-secret-key", "key " + _fake_age_key().replace("PQ-", "")),
+    ("private-key", _fake_pem_header()),
+])
+def test_secret_shapes_are_found(rule, line):
+    assert push_check.secrets_in(line) == [rule]
+
+
+@pytest.mark.parametrize("line", ["AGE-SECRET-KEY-PQ-1 is the start of the key line", "-----BEGIN PUBLIC KEY-----", "age1pq1" + "q" * 60])
+def test_public_and_partial_key_text_is_not_a_secret(line):
+    assert push_check.secrets_in(line) == []
+
+
+def test_a_secret_in_an_added_line_is_refused_by_place_only_and_cannot_be_allowed(repo):
+    key = _fake_age_key()
+    repo.commit("add", {"k.txt": "x\n%s\n" % key, "tools/push_check_allow.txt": ALLOW + "age-secret-key | k.txt | .* | try to allow\n"})
+    code, err = repo.hook()
+    assert code == 1 and "k.txt:2: secret (age-secret-key)" in err and key not in err
