@@ -8140,6 +8140,21 @@ def _preload_alert_secrets():
             pass
 
 
+MALLOC_ARENA_LIMIT = 2
+
+
+def _limit_malloc_arenas(limit=MALLOC_ARENA_LIMIT):
+    """5.72.0: glibc keeps freed memory in one arena per busy thread; two arenas keep resident memory level after large log downloads.
+    Must run before any thread starts. Returns "set", "refused", "unavailable" or "skipped"; never raises."""
+    if not sys.platform.startswith("linux") or os.environ.get("MALLOC_ARENA_MAX"):
+        return "skipped"                      # not Linux, or the operator set their own value
+    try:
+        import ctypes
+        return "set" if ctypes.CDLL(None).mallopt(-8, int(limit)) == 1 else "refused"   # -8 is M_ARENA_MAX
+    except Exception:
+        return "unavailable"                  # no mallopt (another libc): start as before
+
+
 def _start_logging():
     """5.59.0: opens the structured log in the data folder (logs/app.jsonl) and writes the start line. When the folder cannot be
     used the server still starts and logs to the console, as before."""
@@ -8188,11 +8203,14 @@ def _explain_startup_failure(exc):
 
 
 def main():
+    arenas = _limit_malloc_arenas()   # 5.72.0: first, before any thread starts
     parser = argparse.ArgumentParser(description="Local server for the OPA Compliance Wizard dashboard.")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     _start_logging()
+    engine.log_event("INFO", "lifecycle", "lifecycle.malloc_arenas", "Memory arena limit at start: %s." % arenas,
+                     result=arenas, limit=MALLOC_ARENA_LIMIT)
 
     # BUG FIX (found live deploying Phase 2's SQLite migration to the
     # Ubuntu server, 2026-10-01): init_db() must run BEFORE anything

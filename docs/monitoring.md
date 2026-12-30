@@ -528,6 +528,13 @@ the main file) and says in `archive.json` which of the causes above it looks lik
 file (environment names and tenant details are replaced too) and written with mode 0600. It opens every file without following links and reads
 only regular files owned by the data folder's owner, so it is safe to run as root. Read `MANIFEST.txt` inside before you send it.
 
+## Memory use at start
+
+On Linux with glibc the server limits the C library to two memory arenas at start, so memory use stays level after large log downloads. The
+start-up log carries one line, `lifecycle.malloc_arenas`, with the result: `set`, `refused`, `unavailable` or `skipped` (another system, or
+a value you set yourself). To use another number, put `MALLOC_ARENA_MAX=<n>` in `/etc/opa-compliance-wizard.env` and restart; the server then
+leaves your value alone.
+
 ## After an upgrade
 
 Administrators see **what changed** as a card at the top of the Overview: the entries of the changelog between the old and the new version, read from the file that shipped

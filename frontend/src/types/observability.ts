@@ -59,6 +59,8 @@ export interface LogRecord {
   backup_created_at?: string
   source_ocw_version?: string
   staging_removed?: number
+  result?: string
+  limit?: number
   pid?: number
   ver?: string
 }
@@ -417,6 +419,7 @@ export const LOG_EVENTS = [
   "lifecycle.bind_failed",
   "lifecycle.crash",
   "lifecycle.degraded_start",
+  "lifecycle.malloc_arenas",
   "lifecycle.previous_stop_unclean",
   "lifecycle.started",
   "lifecycle.stopped",
@@ -556,6 +559,8 @@ export const LOG_FIELD_NAMES = [
   "backup_created_at",
   "source_ocw_version",
   "staging_removed",
+  "result",
+  "limit",
   "pid",
   "ver"
 ] as const

@@ -167,6 +167,8 @@ FIELDS = (
     FieldSpec("backup_created_at", "str", False, "job", "restore.first_start: when the restored backup was made (UTC, shape-checked)."),
     FieldSpec("source_ocw_version", "str", False, "job", "restore.first_start: the OCW version that made the restored backup (shape-checked)."),
     FieldSpec("staging_removed", "int", False, "job", "restore.first_start: 1 when the staging folder was removed, else 0."),
+    FieldSpec("result", "str", False, "start", "lifecycle.malloc_arenas: set, refused, unavailable or skipped (a fixed word)."),
+    FieldSpec("limit", "int", False, "start", "lifecycle.malloc_arenas: the memory arena limit asked for."),
     FieldSpec("pid", "int", False, "start", "Process id (start lines only)."),
     FieldSpec("ver", "str", False, "start", "App version (start lines only)."),
 )
@@ -209,6 +211,7 @@ EVENTS = {e.code: e for e in (
         "Routine requests in the last minute."),
     # lifecycle
     _ev("lifecycle.started", "lifecycle", ("INFO",), ("pid", "ver"), True, "Server started."),
+    _ev("lifecycle.malloc_arenas", "lifecycle", ("INFO",), ("result", "limit"), False, "Memory arena limit applied at start."),
     _ev("lifecycle.stopping", "lifecycle", ("INFO",), (), True, "Server is stopping."),
     _ev("lifecycle.stopped", "lifecycle", ("INFO",), (), True, "Server stopped."),
     _ev("lifecycle.previous_stop_unclean", "lifecycle", ("WARN",), (), True,
