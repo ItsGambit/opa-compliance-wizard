@@ -7866,7 +7866,7 @@ def _make_storage_state():
                                       "reading": "The updates settings file cannot be trusted (%s), so the two-person rule is treated as on and upgrades are stopped." % dmg["cause"],
                                       "what_to_do": "Restore update_check.json from a backup, or switch the two-person rule on in Settings > Updates: it keeps the damaged file beside it and starts a new one."}]
             except Exception as exc:  # noqa: BLE001
-                engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", file="update_check.json", cause=type(exc).__name__)
+                engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
             return items
         monitor.register_provider("storage", _storage_and_backup_items)
     return state

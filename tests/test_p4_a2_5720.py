@@ -23,7 +23,7 @@ def test_whats_new_reads_every_entry_of_the_real_changelog_back_to_5_60_0():
     from server import obs_whats_new as w
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     versions = [".".join(map(str, e[0])) for e in w.parse_changelog(text)]
-    assert versions[0] == "5.72.0"
+    assert versions[0] in ("5.72.0", "5.72.1")
     for v in ("5.71.0", "5.70.0", "5.69.0", "5.66.0", "5.65.0", "5.64.0", "5.60.0"):
         assert v in versions, v
     card = w.whats_new(text, "5.71.0", "5.72.0")

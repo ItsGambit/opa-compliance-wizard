@@ -64,6 +64,8 @@ def test_valid_files_on_and_off_and_an_older_file_without_the_key():
     assert service.load()["settings"]["second_approval"] is True and service.load()["integrity"] is None
     put(OFF_ON_DISK)
     assert service.load()["settings"]["second_approval"] is False and service.load()["integrity"] is None
+    import os
+    os.unlink(service.state_path() + ".two-person")           # a server that never had the rule on: no marker
     put({"settings": {"enabled": True}, "state": {}})        # written before the rule existed
     assert service.load()["settings"]["second_approval"] is False and service.load()["integrity"] is None
 
@@ -236,7 +238,7 @@ def test_the_daily_checks_read_modify_write_never_writes_a_setting_it_did_not_re
     fresh["state"]["last_status"] = "ok"
     with pytest.raises(service.SettingsDamaged):
         service.save(fresh)
-    monkeypatch.undo()
+    monkeypatch.delattr(service, "open", raising=False)
     assert open(service.state_path(), "rb").read() == good and service.load()["settings"]["second_approval"] is True
 
     # the file breaks between the start of the check and its save

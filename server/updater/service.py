@@ -458,7 +458,7 @@ def _report_damage(integrity):
         _audit("upgrade.settings_unreadable", {"file": integrity["file"], "cause": integrity["cause"],
                                                "effect": "the two-person rule is treated as on and upgrades are refused until the file is restored or replaced"})
         _engine().log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file cannot be trusted; the two-person rule is treated as on.",
-                            file=integrity["file"], cause=integrity["cause"])
+                            reason=integrity["cause"])
     except Exception:  # noqa: BLE001 - reporting must never break a read; the integrity flag still holds
         pass
 

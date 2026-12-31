@@ -260,7 +260,7 @@ EVENTS = {e.code: e for e in (
     _ev("updater.upgrade_completed", "updater", ("INFO",), ("outcome",), True, "Upgrade completed."),
     _ev("updater.upgrade_rolled_back", "updater", ("ERROR",), ("outcome",), True, "Upgrade rolled back."),
     _ev("updater.update_available", "updater", ("INFO",), (), True, "An update is available."),
-    _ev("updater.settings_damaged", "updater", ("ERROR",), ("file", "cause"), True, "The updates settings file cannot be trusted; the two-person rule is treated as on."),
+    _ev("updater.settings_damaged", "updater", ("ERROR",), ("reason",), True, "The updates settings file cannot be trusted; the two-person rule is treated as on."),
     # alerts
     _ev("alerts.opened", "alerts", ("INFO", "WARN"), (), True, "Alert opened."),
     _ev("alerts.resolved", "alerts", ("INFO",), (), True, "Alert resolved."),

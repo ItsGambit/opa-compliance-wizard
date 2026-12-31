@@ -245,7 +245,9 @@ def test_damaged_state_file_means_off(tmp_path, mirror):
     assert service.is_enabled(service.load()) == (False, "default_off")
     Path(service.state_path()).write_text(json.dumps({"settings": {"enabled": "yes", "share_version": 1}, "state": []}))
     data = service.load()
-    assert data["settings"] == {"enabled": None, "share_version": False, "manual_only": False, "second_approval": False, "channel": "stable"}
+    # 5.72.1: a file that cannot be trusted keeps the two-person rule ON (it used to read as off); the other settings are the defaults
+    assert data["settings"] == {"enabled": None, "share_version": False, "manual_only": False, "second_approval": True, "channel": "stable"}
+    assert data["integrity"]["file"] == "update_check.json"
 
 
 def test_settings_change_is_audited_locked_by_env_and_kicks(monkeypatch):

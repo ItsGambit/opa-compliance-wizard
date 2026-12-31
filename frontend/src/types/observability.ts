@@ -449,6 +449,7 @@ export const LOG_EVENTS = [
   "selfcheck.settle",
   "selfcheck.startup",
   "sync.finished",
+  "updater.settings_damaged",
   "updater.update_available",
   "updater.upgrade_completed",
   "updater.upgrade_rolled_back",
@@ -506,6 +507,7 @@ export const ACTIVITY_EVENTS = [
   "selfcheck.changed",
   "selfcheck.settle",
   "sync.finished",
+  "updater.settings_damaged",
   "updater.update_available",
   "updater.upgrade_completed",
   "updater.upgrade_rolled_back"
