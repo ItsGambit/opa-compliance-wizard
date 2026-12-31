@@ -5258,8 +5258,8 @@ class Handler(SimpleHTTPRequestHandler):
         if damaged and kind != "cancel":
             # 5.72.1 (#236): a settings file that cannot be trusted keeps the two-person rule on and stops every upgrade request until it is fixed
             self._log_audit_event(actor_email, actor_sub, "upgrade.refused_settings_damaged", {"kind": kind, "file": damaged["file"], "cause": damaged["cause"]})
-            return 409, {"error": "Upgrades are stopped: the updates settings file cannot be trusted (%s), so the two-person rule is treated as on. "
-                                  "Restore update_check.json from a backup, or switch the two-person rule on in Settings > Updates to start a new file." % damaged["cause"],
+            return 409, {"error": "Upgrades are stopped because the updates settings file can't be trusted: %s. The two-person rule stays on until you restore "
+                                  "update_check.json from a backup or choose Repair the updates settings file in Settings > Updates." % damaged["cause"],
                          "reason": "settings_damaged"}
         now = datetime.now(timezone.utc)
         stamp = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
@@ -7863,8 +7863,8 @@ def _make_storage_state():
                 dmg = update_service.load().get("integrity")
                 if dmg:
                     items = items + [{"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
-                                      "reading": "The updates settings file cannot be trusted (%s), so the two-person rule is treated as on and upgrades are stopped." % dmg["cause"],
-                                      "what_to_do": "Restore update_check.json from a backup, or switch the two-person rule on in Settings > Updates: it keeps the damaged file beside it and starts a new one."}]
+                                      "reading": "The updates settings file can't be trusted: %s. The two-person rule stays on. New upgrade requests are refused, a schedule set earlier will not start, and no update check runs." % dmg["cause"],
+                                      "what_to_do": "Choose Repair the updates settings file in Settings > Updates. The damaged file is kept beside it, the two-person rule is on, and the other updates settings go back to their defaults. Or restore update_check.json from a backup."}]
             except Exception as exc:  # noqa: BLE001
                 engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
             return items

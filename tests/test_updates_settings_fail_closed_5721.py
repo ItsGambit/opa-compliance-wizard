@@ -126,7 +126,7 @@ def test_nothing_writes_over_a_damaged_file(audits):
 def test_the_web_route_says_so_and_changes_nothing(audits):
     put(DAMAGED["not_json"])
     code, body = service.change_settings(None, None, "5.72.1", lambda *a: None, second_approval=False)
-    assert code == 409 and body["reason"] == "settings_damaged" and "two-person rule is treated as on" in body["error"]
+    assert code == 409 and body["reason"] == "settings_damaged" and "two-person rule stays on" in body["error"]
     assert open(service.state_path(), "rb").read() == DAMAGED["not_json"]
 
 
@@ -248,3 +248,101 @@ def test_the_daily_checks_read_modify_write_never_writes_a_setting_it_did_not_re
     with pytest.raises(service.SettingsDamaged):
         service.save(fresh)
     assert open(service.state_path(), "rb").read() == broken
+
+
+# --- review round (security review of db1b311) ---------------------------------------------------------------------------
+def test_repair_keeps_the_original_by_renaming_it_and_two_repairs_in_one_second_keep_both(audits):
+    import glob
+    import os
+    put(DAMAGED["truncated"])
+    ino = os.stat(service.state_path()).st_ino
+    code, body = service.apply_settings_request({"repair_settings": True}, "5.72.1", lambda a, d: audits.append((a, d)))
+    assert code == 200 and body["repaired"] is True and service.load()["settings"]["second_approval"] is True
+    first = glob.glob(service.state_path() + ".damaged-*")
+    assert len(first) == 1 and os.stat(first[0]).st_ino == ino and open(first[0], "rb").read() == DAMAGED["truncated"]     # the same file, not a copy
+    put(DAMAGED["empty"])
+    assert service.apply_settings_request({"repair_settings": True}, "5.72.1", lambda a, d: None)[0] == 200
+    assert len(glob.glob(service.state_path() + ".damaged-*")) == 2
+    rows = [d for a, d in audits if a == "upgrade.settings_recovered"]
+    assert rows and rows[0]["kept_as"] and "/" not in json.dumps(rows[0])
+
+
+def test_repair_when_the_file_cannot_be_moved_changes_nothing(monkeypatch, audits):
+    import os
+    put(DAMAGED["truncated"])
+    before = open(service.state_path(), "rb").read()
+
+    def refuse(*a, **k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(os, "rename", refuse)
+    code, body = service.apply_settings_request({"repair_settings": True}, "5.72.1", lambda a, d: None)
+    assert code == 409 and body["reason"] == "repair_failed"
+    assert open(service.state_path(), "rb").read() == before
+    with pytest.raises(service.SettingsDamaged):
+        service.set_settings(second_approval=True)          # the older recovery path keeps the original too
+    assert open(service.state_path(), "rb").read() == before
+
+
+def test_repair_is_only_for_a_damaged_file_and_only_on_its_own():
+    assert service.apply_settings_request({"repair_settings": True}, "5.72.1", lambda a, d: None)[1]["reason"] == "not_damaged"
+    assert service.validate_settings_payload({"repair_settings": True, "enabled": True})
+    assert service.validate_settings_payload({"repair_settings": False})
+    assert service.validate_settings_payload({"repair_settings": True}) is None
+
+
+def test_a_pipe_or_a_link_in_place_of_the_file_is_damaged_and_never_blocks():
+    import os
+    import signal
+    os.mkfifo(service.state_path())
+    signal.alarm(5)                                         # a blocking open would hang here; the alarm turns that into a failure
+    try:
+        data = service.load()
+    finally:
+        signal.alarm(0)
+    assert data["settings"]["second_approval"] is True and data["integrity"]["cause"] == "the file is not a plain file"
+    os.unlink(service.state_path())
+    target = service.state_path() + ".real"
+    put(OFF_ON_DISK)
+    os.rename(service.state_path(), target)
+    os.symlink(target, service.state_path())
+    assert service.load()["integrity"]["cause"] == "the file is not a plain file"
+
+
+def test_no_update_check_runs_and_check_now_says_why_while_the_file_is_damaged(monkeypatch):
+    from datetime import datetime, timezone
+    put(DAMAGED["not_json"])
+    monkeypatch.setenv("OPA_UPDATE_CHECK", "on")
+    data = service.load()
+    assert service.due(data, datetime.now(timezone.utc)) is False
+    out = service._run_check("5.72.1", force=True)
+    assert out["reason"] == "settings_damaged"
+    code, body = service.check_now("5.72.1", "a@example.com", None)
+    assert code == 409 and body["reason"] == "settings_damaged" and "turn it on" not in body["error"]
+
+
+def test_the_real_check_never_writes_over_a_file_that_breaks_while_it_is_fetching(monkeypatch):
+    """Drives the real _run_check (not a copy of its load/save shape): the file is damaged during the fetch."""
+    service.set_settings(second_approval=True, enabled=True)
+    broken = b"{half a file"
+
+    def fetch(*a, **k):
+        open(service.state_path(), "wb").write(broken)
+        return service.check.Fetched("error", "cannot_connect", "no route", None, None, None)
+    monkeypatch.setattr(service.check, "fetch", fetch)
+    service._run_check("5.72.1", force=True)
+    assert open(service.state_path(), "rb").read() == broken
+    assert service.load()["settings"]["second_approval"] is True
+
+
+def test_the_refusal_and_health_wording_has_no_nested_brackets_and_names_the_repair():
+    for raw in DAMAGED.values():
+        put(raw)
+        cause = service.load()["integrity"]["cause"]
+        assert "(" not in cause and ")" not in cause, cause
+    code, body = service.change_settings(None, None, "5.72.1", lambda *a: None, second_approval=False)
+    assert "Repair the updates settings file" in body["error"] and "(" not in body["error"]
+
+
+def test_the_marker_and_the_kept_copies_are_carried_to_a_new_folder_by_a_local_upgrade():
+    from server.updater import localswap
+    assert "update_check.json.two-person" in localswap.DATA_FILES and "update_check.json.damaged-*" in localswap.DATA_GLOBS

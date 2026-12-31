@@ -590,6 +590,8 @@ export interface UpgradeStatus {
     mirror: boolean
     /** 5.48.0: the optional two-person rule for upgrades (off by default). */
     second_approval?: boolean
+    /** 5.72.1: set when the updates settings file cannot be trusted; the two-person rule is then on and upgrades are refused until it is repaired. */
+    settings_damaged?: { file: string; cause: string } | null
     /** 5.49.0: the release channel and who set it (absent on servers without channels). */
     channel?: 'stable' | 'prerelease'
     channel_source?: 'env' | 'setting' | 'default'

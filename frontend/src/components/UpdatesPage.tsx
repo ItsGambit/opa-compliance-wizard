@@ -12,7 +12,7 @@ import { formatDateTime } from '../utils/format'
 import { mergeRun } from '../utils/upgradeRun'
 import { NO_WATCH, advanceWatch, reportCommandText, type PollResult, type Watch } from '../utils/upgradeOutage'
 import { describeCheckFailure, frequencyLabel, latestIsStale, latestOlderThanInstalled, updateState } from '../utils/upgrade'
-import { UpdateCheckForm } from './UpdateCheckForm'
+import { SettingsDamagedBanner, UpdateCheckForm } from './UpdateCheckForm'
 import { AvailableSection } from './upgrade/AvailableSection'
 import { BackupsCard } from './upgrade/BackupsCard'
 import { RunReportCard, UpgradeFinishedCard } from './upgrade/FinishedCard'
@@ -120,6 +120,7 @@ function CheckSettingsCard({ status, isLocal }: { status: UpgradeStatus; isLocal
   return (
     <section className="card p-4" aria-labelledby="t-check">
       <h2 className={CARD_TITLE} id="t-check">Update check</h2>
+      <SettingsDamagedBanner status={status} />
       {editing && !check.env_locked ? (
         <UpdateCheckForm status={status} secondaryLabel="Cancel" onSecondary={() => setEditing(false)} onSaved={() => setEditing(false)} />
       ) : (

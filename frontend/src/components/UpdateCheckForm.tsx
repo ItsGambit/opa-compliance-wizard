@@ -35,6 +35,7 @@ export function UpdateCheckForm({ status, secondaryLabel, onSecondary, onSaved }
   const channelKnown = status.check.channel !== undefined
   const channelLocked = status.check.channel_source === 'env'
   const locked = status.check.env_locked
+  const damaged = status.check.settings_damaged ?? null
 
   const save = useMutation({
     mutationFn: () => saveUpgradeSettings({
@@ -98,7 +99,7 @@ export function UpdateCheckForm({ status, secondaryLabel, onSecondary, onSaved }
         </label>
       )}
       <div className="flex flex-wrap items-center gap-2 mt-4">
-        <button type="submit" className="btn-primary" disabled={save.isPending || locked}>
+        <button type="submit" className="btn-primary" disabled={save.isPending || locked || !!damaged}>
           <ShieldCheck size={14} aria-hidden="true" />
           {isLocal ? 'Save' : 'Save with MFA'}
         </button>
@@ -110,5 +111,43 @@ export function UpdateCheckForm({ status, secondaryLabel, onSecondary, onSaved }
         </span>
       </div>
     </form>
+  )
+}
+
+/** 5.72.1 (#236): shown on the Updates page whenever the updates settings file cannot be trusted. The repair is its own explicit action
+ * (the two-person checkbox already reads as ticked in this state, so no form save could ever recover). Same MFA round trip as other settings. */
+export function SettingsDamagedBanner({ status, onRepaired }: { status: UpgradeStatus; onRepaired?: () => void }) {
+  const queryClient = useQueryClient()
+  const damaged = status.check.settings_damaged ?? null
+  const repair = useMutation({
+    mutationFn: () => saveUpgradeSettings({ repair_settings: true }),
+    onSuccess: resp => {
+      if (isStepUpRequired(resp)) {
+        beginStepUp(resp.action_id, {
+          kind: 'environment_change', action: resp.action, label: 'Repair the updates settings file', startedAt: Date.now(), reopen: 'updates',
+        })
+        return
+      }
+      queryClient.invalidateQueries({ queryKey: ['upgrade_status'] })
+      queryClient.invalidateQueries({ queryKey: ['audit_log'] })
+      queryClient.invalidateQueries({ queryKey: ['server_health'] })
+      toast({ title: 'Updates settings file repaired', variant: 'success', description: 'The damaged file is kept beside it and the two-person rule is on.' })
+      onRepaired?.()
+    },
+    onError: (err: Error) => toast({ title: 'Could not repair the updates settings file', description: err.message, variant: 'error' }),
+  })
+
+  if (!damaged) return null
+  return (
+      <div role="alert" className="mb-4 p-3 border border-[var(--color-danger,#c0392b)] rounded-lg bg-bg-card text-xs text-text-dim">
+        <p className="m-0 mb-2"><strong className="text-text">The updates settings file can't be trusted: {damaged.cause}.</strong> The two-person rule stays on.
+          New upgrade requests are refused, a schedule set earlier will not start, and no update check runs until the file is repaired.</p>
+        <p className="m-0 mb-2">Repairing keeps the damaged file beside it, writes a new file with the two-person rule on, and sets the other updates settings back to their defaults.
+          You can also restore update_check.json from a backup.</p>
+        <button type="button" className="btn-primary" disabled={repair.isPending} onClick={() => repair.mutate()}>
+          <ShieldCheck size={14} aria-hidden="true" />
+          Repair the updates settings file
+        </button>
+      </div>
   )
 }

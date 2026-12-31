@@ -338,7 +338,7 @@ export function upgradeReportUrl(run: string, format: ReportFormat): string {
 /** Changes the update check's frequency / share-version switch. In hosted mode this is a
  * step-up change like the other settings: the answer is a StepUpRequired the caller hands to
  * beginStepUp; in local mode it applies at once and returns the new status. */
-export function saveUpgradeSettings(settings: { frequency?: UpdateFrequency; share_version?: boolean; second_approval?: boolean; channel?: 'stable' | 'prerelease' }): Promise<UpgradeStatus | StepUpRequired> {
+export function saveUpgradeSettings(settings: { repair_settings?: boolean; frequency?: UpdateFrequency; share_version?: boolean; second_approval?: boolean; channel?: 'stable' | 'prerelease' }): Promise<UpgradeStatus | StepUpRequired> {
   return apiFetch('/api/upgrade/settings', { method: 'POST', body: JSON.stringify(settings) })
 }
 

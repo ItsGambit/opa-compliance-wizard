@@ -40,6 +40,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -386,14 +387,24 @@ def _read_settings_file():
     """(stored_dict | None, damage_cause | None). No file and no marker: (None, None) = the defaults are right.
     Anything else that is not a complete, well-formed file is a damage cause (plain words, no path, no content)."""
     try:
-        with open(state_path(), "rb") as fh:
+        kind = os.lstat(state_path()).st_mode
+    except FileNotFoundError:
+        return None, ("the file is missing although the two-person rule was switched on" if _sentinel_present() else None)
+    except PermissionError:
+        return None, "the file cannot be read: permission denied"
+    except OSError as exc:
+        return None, "the file cannot be read: %s" % (os.strerror(exc.errno) if exc.errno else type(exc).__name__)
+    if not stat.S_ISREG(kind):
+        return None, "the file is not a plain file"       # a pipe, device or link is never opened: opening a pipe would block while the lock is held
+    try:
+        with open(state_path(), "rb", opener=lambda p, f: os.open(p, f | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))) as fh:
             raw = fh.read(SETTINGS_FILE_MAX + 1)
     except FileNotFoundError:
         return None, ("the file is missing although the two-person rule was switched on" if _sentinel_present() else None)
     except PermissionError:
-        return None, "the file cannot be read (permission denied)"
+        return None, "the file cannot be read: permission denied"
     except OSError as exc:
-        return None, "the file cannot be read (%s)" % (os.strerror(exc.errno) if exc.errno else type(exc).__name__)
+        return None, "the file cannot be read: %s" % (os.strerror(exc.errno) if exc.errno else type(exc).__name__)
     if len(raw) > SETTINGS_FILE_MAX:
         return None, "the file is larger than expected"
     if not raw.strip():
@@ -401,7 +412,7 @@ def _read_settings_file():
     try:
         stored = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return None, "the file is not valid JSON (damaged or cut short)"
+        return None, "the file is not valid JSON, damaged or cut short"
     if not isinstance(stored, dict):
         return None, "the file does not hold a settings object"
     if not isinstance(stored.get("settings"), dict):
@@ -493,18 +504,53 @@ def save(data):
             pass
 
 
-def _keep_damaged_copy():
-    """Break-glass: a copy of the damaged file stays beside it (named by the time) before a fresh one is written."""
+def _set_aside():
+    """Break-glass: the damaged file is RENAMED beside itself (named by the time, never overwriting an earlier one), so an unreadable
+    original is kept as it is and only needs write access to the folder. Returns the new base name, or None when there was no file.
+    Raises SettingsDamaged when the file is there and cannot be moved: nothing is written over it."""
     path = state_path()
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         return None
-    import shutil
-    target = "%s.damaged-%s" % (path, datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for n in range(100):
+        target = "%s.damaged-%s%s" % (path, stamp, "" if n == 0 else "-%d" % n)
+        if os.path.lexists(target):
+            continue
+        try:
+            os.rename(path, target)
+        except OSError as exc:
+            raise SettingsDamaged("the damaged file could not be kept aside: %s" % (os.strerror(exc.errno) if exc.errno else type(exc).__name__))
+        return os.path.basename(target)
+    raise SettingsDamaged("the damaged file could not be kept aside: too many earlier copies")
+
+
+def repair_settings(audit):
+    """The administrator's explicit repair (5.72.1): keeps the damaged file beside itself, writes a new one with the two-person rule ON and the
+    other updates settings at their defaults. Only when the file is damaged. Returns (http_status, body)."""
+    with _lock:
+        data = load()
+        if not data["integrity"]:
+            return 409, {"error": "The updates settings file is fine; there is nothing to repair.", "reason": "not_damaged"}
+        was = data["integrity"]
+        try:
+            kept = _set_aside()
+        except SettingsDamaged as exc:
+            return 409, {"error": "The updates settings file was not repaired: %s. Nothing was changed." % exc.cause, "reason": "repair_failed"}
+        fresh = default_data()
+        fresh["settings"]["second_approval"] = True
+        fresh["integrity"] = None
+        save(fresh)
+    audit("upgrade.settings_recovered", {"file": was["file"], "cause": was["cause"], "kept_as": kept, "second_approval": True,
+                                         "effect": "a new settings file was written with the two-person rule on; other updates settings are back to their defaults",
+                                         "correlation_id": _engine().CORRELATION_ID.get()})
+    return 200, {"repaired": True, "kept_as": kept, **status(load(), _installed_version_hint())}
+
+
+def _installed_version_hint():
     try:
-        shutil.copy2(path, target)
-    except OSError:
-        return None
-    return os.path.basename(target)
+        return _engine().SCRIPT_VERSION
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def env_switch():
@@ -673,7 +719,7 @@ def set_settings(enabled=None, share_version=None, manual_only=None, channel=Non
             # A damaged file is only ever replaced by an administrator who switches the rule ON; turning it off (or any other change) waits until the file is fixed.
             if second_approval is not True:
                 raise SettingsDamaged(data["integrity"]["cause"])
-            kept = _keep_damaged_copy()
+            kept = _set_aside()
             _audit("upgrade.settings_recovered", {"file": data["integrity"]["file"], "cause": data["integrity"]["cause"], "kept_as": kept,
                                                   "effect": "a new settings file was written with the two-person rule on; other settings are back to their defaults"})
             data = default_data()
@@ -724,8 +770,8 @@ def change_settings(enabled, share_version, installed_version, audit, frequency=
     try:
         changes = set_settings(enabled, share_version, manual_only, channel, second_approval)
     except SettingsDamaged as exc:
-        return 409, {"error": "The updates settings file cannot be trusted (%s), so no setting was changed and the two-person rule is treated as on. "
-                              "Restore the file from a backup, or switch the two-person rule on to start a new file." % exc.cause, "reason": "settings_damaged"}
+        return 409, {"error": "No setting was changed because the updates settings file can't be trusted: %s. The two-person rule stays on until you restore "
+                              "update_check.json from a backup or choose Repair the updates settings file in Settings > Updates." % exc.cause, "reason": "settings_damaged"}
     if changes:
         now_settings = load()["settings"]
         shown = "off" if now_settings["enabled"] is False else ("manual" if now_settings["manual_only"] else "daily") if now_settings["enabled"] else "unset"
@@ -739,6 +785,10 @@ def change_settings(enabled, share_version, installed_version, audit, frequency=
 def apply_settings_request(payload, installed_version, audit):
     """Validates a JSON body {frequency?: daily|manual|off, share_version?: bool} (or the older
     {enabled: bool}); `enabled` and `frequency` cannot be combined."""
+    if isinstance(payload, dict) and "repair_settings" in payload:
+        if payload != {"repair_settings": True}:
+            return 400, {"error": 'Send {"repair_settings": true} on its own.'}
+        return repair_settings(audit)
     error = validate_settings_payload(payload)
     if error:
         return 400, {"error": error}
@@ -748,6 +798,8 @@ def apply_settings_request(payload, installed_version, audit):
 
 def validate_settings_payload(payload):
     """None if the body is acceptable, else a message."""
+    if isinstance(payload, dict) and "repair_settings" in payload:
+        return None if payload == {"repair_settings": True} else 'Send {"repair_settings": true} on its own.'
     allowed = {"enabled", "share_version", "frequency", "channel", "second_approval"}
     if not isinstance(payload, dict) or not payload or set(payload) - allowed:
         return ('Send {"frequency": "daily"|"manual"|"off"}, {"share_version": true|false}, {"channel": "stable"|"prerelease"} '
@@ -763,6 +815,8 @@ def validate_settings_payload(payload):
 
 
 def due(data, now):
+    if data.get("integrity"):
+        return False       # a settings file that cannot be trusted: no automatic check (it could not save its result)
     enabled, _source = is_enabled(data)
     if not enabled or data["settings"]["manual_only"]:
         return False   # "manual only": the daily check never runs by itself
@@ -837,6 +891,8 @@ def _run_check(installed_version, now=None, force=False, trigger="scheduler", ac
         now = now or datetime.now(timezone.utc)
         with _lock:
             data = load()
+        if data["integrity"]:
+            return {"outcome": "blocked", "result": "blocked", "reason": "settings_damaged"}
         enabled, source = is_enabled(data)
         if source == "env_off":
             return {"outcome": "blocked", "result": "blocked", "reason": "env_off"}
@@ -964,6 +1020,9 @@ def check_now(installed_version, actor_email, actor_sub, now=None):
     Returns (http_status, body)."""
     now = now or datetime.now(timezone.utc)
     data = load()
+    if data["integrity"]:
+        return 409, {"error": "No request was sent: the updates settings file can't be trusted (%s). Choose Repair the updates settings file in Settings > Updates." % data["integrity"]["cause"],
+                     "reason": "settings_damaged"}
     enabled, source = is_enabled(data)
     if not enabled:
         why = ("OPA_UPDATE_CHECK=off in this server's environment" if source == "env_off"

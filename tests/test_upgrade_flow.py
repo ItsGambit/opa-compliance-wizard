@@ -716,10 +716,38 @@ def test_a_damaged_settings_file_refuses_every_upgrade_request_and_queues_nothin
     take_preview(armed)
     service.set_settings(second_approval=True)
     Path(service.state_path()).write_bytes(damage)          # damaged after the owner turned the rule on
-    for body in (armed.apply_body(), armed.schedule_body(hours=5), {"kind": "approve_second"}):
+    for body in (armed.apply_body(), armed.schedule_body(hours=5), {**armed.schedule_body(hours=6), "kind": "reschedule"}, {"kind": "approve_second"}):
         r = armed.post(body)
         assert r.status_code == 409 and r.json()["reason"] == "settings_damaged", r.text
+        assert "can't be trusted" in r.json()["error"] and "((" not in r.json()["error"] and "Repair the updates settings file" in r.json()["error"]
     assert armed.requests_written() == [] and upgrade.load_schedule()["pending_approval"] is None
     assert Path(service.state_path()).read_bytes() == damage
     assert any(e["action"] == "upgrade.refused_settings_damaged" and e["details"]["file"] == "update_check.json" for e in armed.audit())
     assert armed.status()["check"]["settings_damaged"]["file"] == "update_check.json"
+
+
+def test_a_schedule_approved_before_the_damage_does_not_start_while_the_file_is_damaged(armed):
+    take_preview(armed)
+    armed.request(armed.schedule_body(hours=5))
+    Path(service.state_path()).write_bytes(b"{cut")
+    due = datetime.now(timezone.utc) + timedelta(hours=5, minutes=1)
+    assert upgrade.tick("5.72.1", lambda: {"sync_running": False, "run": None}, now=due) == "not_started"
+    assert armed.requests_written() == [] and upgrade.load_schedule()["schedule"]["status"] == "missed"
+    assert any(e["action"] == "upgrade.failed" and e["details"]["reason_code"] == "settings_damaged" for e in armed.audit())
+
+
+def test_the_repair_goes_through_the_route_with_the_mfa_round_trip_and_keeps_the_damaged_file(armed):
+    take_preview(armed)
+    service.set_settings(second_approval=True)
+    Path(service.state_path()).write_bytes(b"")
+    assert armed.status()["check"]["settings_damaged"]["file"] == "update_check.json"
+    r = requests.post(armed.base_url + "/api/upgrade/settings", json={"repair_settings": True}, headers=_who(ADMIN, admin=True), timeout=10)
+    assert r.status_code == 202, r.text
+    requests.post(armed.base_url + "/api/environment_changes/save", json={},
+                  headers={**_who(ADMIN, admin=True), "X-Auth-Action-Id": r.json()["action_id"], "X-Nginx-Stepup-Location": SECRET}, timeout=10)
+    st = armed.status()["check"]
+    assert st["settings_damaged"] is None and st["second_approval"] is True
+    kept = list(Path(service.state_path()).parent.glob("update_check.json.damaged-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == b""
+    assert any(e["action"] == "upgrade.settings_recovered" and e["details"]["kept_as"] == kept[0].name for e in armed.audit())
+    assert armed.post(armed.apply_body()).status_code != 409 or armed.post(armed.apply_body()).json()["reason"] != "settings_damaged"

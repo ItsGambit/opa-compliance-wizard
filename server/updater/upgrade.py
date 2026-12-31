@@ -884,6 +884,15 @@ def tick(installed_version, ctx_fn, now=None):
                                           "detail": "the application was not running at the scheduled time; the upgrade was not run late"})
                 _engine().log_event("WARN", "scheduler", "job.finished", "Job finished.", job="scheduled_upgrade", outcome="skipped", ms=0)
                 return "missed"
+            if service.load().get("integrity"):      # 5.72.1 (#236): a settings file that cannot be trusted keeps the two-person rule on; an approved schedule does not start
+                entry["status"] = "missed"
+                data["last"] = {"kind": "failed_to_start", "version": entry.get("version"), "at": _iso(now),
+                                "correlation_id": entry.get("correlation_id"), "message": "the updates settings file can't be trusted"}
+                save_schedule(data)
+                _audit("upgrade.failed", {"correlation_id": entry.get("correlation_id"), "version_to": entry.get("version"),
+                                          "step": "scheduled start", "reason_code": "settings_damaged",
+                                          "detail": "the updates settings file can't be trusted, so the scheduled upgrade was not started"})
+                return "not_started"
             ctx = ctx_fn()
             if (ctx.get("sync_running") or ctx.get("evidence_build_running")) and now - when < WAIT_FOR_SYNC:
                 return "waiting_for_sync"      # a running sync (or evidence package build) is allowed to finish first
