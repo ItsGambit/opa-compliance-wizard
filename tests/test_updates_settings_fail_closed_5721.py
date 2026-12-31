@@ -41,7 +41,7 @@ DAMAGED = {
     "rule_string": b'{"settings": {"second_approval": "false"}, "state": {}}',
     "rule_number": b'{"settings": {"second_approval": 0}, "state": {}}',
     "rule_null": b'{"settings": {"second_approval": null}, "state": {}}',
-    "too_large": b'{"settings": {}, "x": "' + b"a" * (service.SETTINGS_FILE_MAX + 10) + b'"}',
+    "too_large": b'{"settings": {}, "x": "' + b"a" * (1024 * 1024 + 10) + b'"}',
 }
 
 
