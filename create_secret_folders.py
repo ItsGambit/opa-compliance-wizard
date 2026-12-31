@@ -67,7 +67,7 @@ import okta_oidc
 from server import ocwlog as _ocwlog
 from server import obs_vendor as _obs_vendor
 
-SCRIPT_VERSION = "5.72.0"
+SCRIPT_VERSION = "5.72.1"
 
 
 

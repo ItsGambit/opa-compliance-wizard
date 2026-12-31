@@ -354,22 +354,79 @@ def default_data():
                       "revocation_etags": {}, "revocation_seen": {}}}
 
 
-def load():
-    """Always returns a complete structure; an unreadable or damaged file is
-    treated as 'nothing stored yet' (the safe default is: check off)."""
-    import json
-    data = default_data()
+class SettingsDamaged(Exception):
+    """The updates settings file exists (or was known to exist) but cannot be trusted. Nothing may be written over it."""
+
+    def __init__(self, cause):
+        super().__init__(cause)
+        self.cause = cause
+
+
+SETTINGS_FILE_MAX = 1024 * 1024
+_SENTINEL_SUFFIX = ".two-person"      # 5.72.1: written while the two-person rule is on, so a file that vanishes is not read as "never set"
+_damage_seen = [None]                 # (cause, size, mtime) already audited: one audit line per distinct damage, not one per read
+
+
+def _sentinel_path():
+    return state_path() + _SENTINEL_SUFFIX
+
+
+def _sentinel_present():
+    """True/False; an unreadable answer is True (fail closed)."""
     try:
-        with open(state_path(), encoding="utf-8") as fh:
-            stored = json.load(fh)
-        if isinstance(stored, dict):
-            for section in ("settings", "state"):
-                if isinstance(stored.get(section), dict):
-                    for k in data[section]:
-                        if k in stored[section]:
-                            data[section][k] = stored[section][k]
-    except (OSError, ValueError):
-        pass
+        os.stat(_sentinel_path())
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _read_settings_file():
+    """(stored_dict | None, damage_cause | None). No file and no marker: (None, None) = the defaults are right.
+    Anything else that is not a complete, well-formed file is a damage cause (plain words, no path, no content)."""
+    try:
+        with open(state_path(), "rb") as fh:
+            raw = fh.read(SETTINGS_FILE_MAX + 1)
+    except FileNotFoundError:
+        return None, ("the file is missing although the two-person rule was switched on" if _sentinel_present() else None)
+    except PermissionError:
+        return None, "the file cannot be read (permission denied)"
+    except OSError as exc:
+        return None, "the file cannot be read (%s)" % (os.strerror(exc.errno) if exc.errno else type(exc).__name__)
+    if len(raw) > SETTINGS_FILE_MAX:
+        return None, "the file is larger than expected"
+    if not raw.strip():
+        return None, "the file is empty"
+    try:
+        stored = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "the file is not valid JSON (damaged or cut short)"
+    if not isinstance(stored, dict):
+        return None, "the file does not hold a settings object"
+    if not isinstance(stored.get("settings"), dict):
+        return None, "the settings section is missing or of the wrong type"
+    if "state" in stored and not isinstance(stored["state"], dict):
+        return None, "the state section is of the wrong type"
+    if "second_approval" in stored["settings"] and not isinstance(stored["settings"]["second_approval"], bool):
+        return None, "the two-person setting is not true or false"
+    if "second_approval" not in stored["settings"] and _sentinel_present():
+        return None, "the two-person setting is missing although the rule was switched on"
+    return stored, None
+
+
+def load():
+    """Always returns a complete structure. No file yet: the defaults. A file that exists but cannot be trusted (damaged, empty,
+    unreadable, the wrong type) or that vanished while the two-person rule was on: the rule is treated as ON, `integrity` says why,
+    and save() refuses to write over it (5.72.1, tracker #236: before this, any such file read as the defaults, which switch the rule off)."""
+    data = default_data()
+    stored, cause = _read_settings_file()
+    if stored is not None:
+        for section in ("settings", "state"):
+            if isinstance(stored.get(section), dict):
+                for k in data[section]:
+                    if k in stored[section]:
+                        data[section][k] = stored[section][k]
     if data["settings"]["enabled"] not in (None, True, False):
         data["settings"]["enabled"] = None
     data["settings"]["share_version"] = data["settings"]["share_version"] is True
@@ -377,11 +434,77 @@ def load():
     if data["settings"]["channel"] not in CHANNELS:
         data["settings"]["channel"] = "stable"
     data["settings"]["second_approval"] = data["settings"]["second_approval"] is True
+    data["integrity"] = None
+    if cause:
+        data["settings"]["second_approval"] = True
+        data["integrity"] = {"file": os.path.basename(state_path()), "cause": cause}
+        _report_damage(data["integrity"])
+    else:
+        _damage_seen[0] = None
+        if stored is not None and data["settings"]["second_approval"] and not _sentinel_present():
+            try:
+                _write_sentinel()          # a server that had the rule on before 5.72.1: mark it now (best effort)
+            except OSError:
+                pass
     return data
 
 
+def _report_damage(integrity):
+    key = (integrity["cause"], _file_signature())
+    if _damage_seen[0] == key:
+        return
+    _damage_seen[0] = key
+    try:
+        _audit("upgrade.settings_unreadable", {"file": integrity["file"], "cause": integrity["cause"],
+                                               "effect": "the two-person rule is treated as on and upgrades are refused until the file is restored or replaced"})
+        _engine().log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file cannot be trusted; the two-person rule is treated as on.",
+                            file=integrity["file"], cause=integrity["cause"])
+    except Exception:  # noqa: BLE001 - reporting must never break a read; the integrity flag still holds
+        pass
+
+
+def _file_signature():
+    try:
+        st = os.stat(state_path())
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _write_sentinel():
+    fd = os.open(_sentinel_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, b"two-person rule is on\n")
+    finally:
+        os.close(fd)
+
+
 def save(data):
-    _engine()._atomic_write_json(state_path(), data)
+    if data.get("integrity"):
+        raise SettingsDamaged(data["integrity"]["cause"])
+    out = {k: v for k, v in data.items() if k != "integrity"}
+    if out["settings"].get("second_approval") is True:
+        _write_sentinel()                  # first: a crash between the two writes leaves the rule protected, not off
+    _engine()._atomic_write_json(state_path(), out)
+    if out["settings"].get("second_approval") is not True:
+        try:
+            os.unlink(_sentinel_path())
+        except FileNotFoundError:
+            pass
+
+
+def _keep_damaged_copy():
+    """Break-glass: a copy of the damaged file stays beside it (named by the time) before a fresh one is written."""
+    path = state_path()
+    if not os.path.exists(path):
+        return None
+    import shutil
+    target = "%s.damaged-%s" % (path, datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+    try:
+        shutil.copy2(path, target)
+    except OSError:
+        return None
+    return os.path.basename(target)
 
 
 def env_switch():
@@ -498,7 +621,8 @@ def status(data, installed_version):
         "installed_version": installed_version,
         "check": {"enabled": enabled, "source": source, "env_locked": switch is not None,
                   "env_invalid_value": bad, "prompt_needed": data["settings"]["enabled"] is None and switch is None,
-                  "share_version": data["settings"]["share_version"], "second_approval": data["settings"]["second_approval"], "mirror": bool(os.environ.get(API_URL_ENV)),
+                  "share_version": data["settings"]["share_version"], "second_approval": data["settings"]["second_approval"],
+                  "settings_damaged": data.get("integrity"), "mirror": bool(os.environ.get(API_URL_ENV)),
                   "frequency": frequency, "url": api_url(),
                   "channel": effective_channel(data)[0], "channel_source": effective_channel(data)[1]},
         "latest": latest,
@@ -545,6 +669,15 @@ def set_settings(enabled=None, share_version=None, manual_only=None, channel=Non
     """Returns the changes {name: [old, new]} (empty if nothing changed)."""
     with _lock:
         data = load()
+        if data["integrity"]:
+            # A damaged file is only ever replaced by an administrator who switches the rule ON; turning it off (or any other change) waits until the file is fixed.
+            if second_approval is not True:
+                raise SettingsDamaged(data["integrity"]["cause"])
+            kept = _keep_damaged_copy()
+            _audit("upgrade.settings_recovered", {"file": data["integrity"]["file"], "cause": data["integrity"]["cause"], "kept_as": kept,
+                                                  "effect": "a new settings file was written with the two-person rule on; other settings are back to their defaults"})
+            data = default_data()
+            data["integrity"] = None
         changes = {}
         if manual_only is not None and manual_only != data["settings"]["manual_only"]:
             changes["manual_only"] = [data["settings"]["manual_only"], manual_only]
@@ -588,7 +721,11 @@ def change_settings(enabled, share_version, installed_version, audit, frequency=
     if channel is not None and effective_channel(load())[1] == "env" and channel != effective_channel(load())[0]:
         return 409, {"error": "The release channel is fixed by OPA_UPDATE_CHANNEL in this server's environment, which always "
                               "wins. Remove that setting (and restart) to change it here.", "reason": "env_locked"}
-    changes = set_settings(enabled, share_version, manual_only, channel, second_approval)
+    try:
+        changes = set_settings(enabled, share_version, manual_only, channel, second_approval)
+    except SettingsDamaged as exc:
+        return 409, {"error": "The updates settings file cannot be trusted (%s), so no setting was changed and the two-person rule is treated as on. "
+                              "Restore the file from a backup, or switch the two-person rule on to start a new file." % exc.cause, "reason": "settings_damaged"}
     if changes:
         now_settings = load()["settings"]
         shown = "off" if now_settings["enabled"] is False else ("manual" if now_settings["manual_only"] else "daily") if now_settings["enabled"] else "unset"

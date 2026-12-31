@@ -5254,6 +5254,13 @@ class Handler(SimpleHTTPRequestHandler):
             return 400, {"error": "kind must be one of: " + ", ".join(self.UPGRADE_KINDS) + "."}
         if kind in ("rollback", "restore", "clear_failure", "bundle", "prune_backups"):
             return self._exec_upgrade_operation(kind, body, dry_run, via_step_up)
+        damaged = update_service.load().get("integrity")
+        if damaged and kind != "cancel":
+            # 5.72.1 (#236): a settings file that cannot be trusted keeps the two-person rule on and stops every upgrade request until it is fixed
+            self._log_audit_event(actor_email, actor_sub, "upgrade.refused_settings_damaged", {"kind": kind, "file": damaged["file"], "cause": damaged["cause"]})
+            return 409, {"error": "Upgrades are stopped: the updates settings file cannot be trusted (%s), so the two-person rule is treated as on. "
+                                  "Restore update_check.json from a backup, or switch the two-person rule on in Settings > Updates to start a new file." % damaged["cause"],
+                         "reason": "settings_damaged"}
         now = datetime.now(timezone.utc)
         stamp = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
         sched_data = upgrade_service.load_schedule()
@@ -7852,6 +7859,14 @@ def _make_storage_state():
             except Exception as exc:  # noqa: BLE001  never a missing section: a failure row and a hold row, with the cause in the log
                 engine.log_event("ERROR", "scheduler", "backup.rows_failed", "The backup health rows could not be built.", step="provider", err=type(exc).__name__, kind="bug")
                 items = items + ocw_backup.failure_rows()
+            try:
+                dmg = update_service.load().get("integrity")
+                if dmg:
+                    items = items + [{"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
+                                      "reading": "The updates settings file cannot be trusted (%s), so the two-person rule is treated as on and upgrades are stopped." % dmg["cause"],
+                                      "what_to_do": "Restore update_check.json from a backup, or switch the two-person rule on in Settings > Updates: it keeps the damaged file beside it and starts a new one."}]
+            except Exception as exc:  # noqa: BLE001
+                engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", file="update_check.json", cause=type(exc).__name__)
             return items
         monitor.register_provider("storage", _storage_and_backup_items)
     return state
