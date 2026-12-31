@@ -7,6 +7,7 @@ request this application writes must pass what root checks, and what root reject
 import json
 import os
 import time
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -707,3 +708,18 @@ def test_operations_need_an_admin_and_the_updater(armed):
         assert requests.post(armed.base_url + "/api/upgrade/request", json=body, headers=_who("00uUSER"), timeout=10).status_code == 403
     os.rmdir(armed.m.data / "upgrade" / "inbox" / "requests")
     assert armed.post({"kind": "clear_failure"}).json()["reason"] == "updater_not_installed"
+
+
+# --- 5.72.1 (#236): a settings file that cannot be trusted keeps the two-person rule on and refuses the upgrade -------------
+@pytest.mark.parametrize("damage", [b"", b"{not json", b"[]", b'{"settings": {"second_approval": "no"}, "state": {}}'])
+def test_a_damaged_settings_file_refuses_every_upgrade_request_and_queues_nothing(armed, damage):
+    take_preview(armed)
+    service.set_settings(second_approval=True)
+    Path(service.state_path()).write_bytes(damage)          # damaged after the owner turned the rule on
+    for body in (armed.apply_body(), armed.schedule_body(hours=5), {"kind": "approve_second"}):
+        r = armed.post(body)
+        assert r.status_code == 409 and r.json()["reason"] == "settings_damaged", r.text
+    assert armed.requests_written() == [] and upgrade.load_schedule()["pending_approval"] is None
+    assert Path(service.state_path()).read_bytes() == damage
+    assert any(e["action"] == "upgrade.refused_settings_damaged" and e["details"]["file"] == "update_check.json" for e in armed.audit())
+    assert armed.status()["check"]["settings_damaged"]["file"] == "update_check.json"
