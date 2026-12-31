@@ -215,3 +215,34 @@ def test_invariant_no_content_turns_the_rule_off_unless_it_validly_says_off():
             assert d["integrity"] is None
         else:
             assert d["settings"]["second_approval"] is True
+
+
+def test_the_daily_checks_read_modify_write_never_writes_a_setting_it_did_not_read(monkeypatch, audits):
+    """The shape run_check uses: fresh = load(); fresh["state"] = ...; save(fresh). A read that failed (once, or because the file broke
+    in between) must not end in the defaults being written over a rule that was on."""
+    service.set_settings(second_approval=True, enabled=True)
+    good = open(service.state_path(), "rb").read()
+
+    real_open = open
+
+    def flaky(path, *a, **k):
+        if str(path) == service.state_path() and flaky.fail:
+            flaky.fail = False
+            raise OSError(5, "Input/output error")
+        return real_open(path, *a, **k)
+    flaky.fail = True
+    monkeypatch.setattr(service, "open", flaky, raising=False)
+    fresh = service.load()
+    fresh["state"]["last_status"] = "ok"
+    with pytest.raises(service.SettingsDamaged):
+        service.save(fresh)
+    monkeypatch.undo()
+    assert open(service.state_path(), "rb").read() == good and service.load()["settings"]["second_approval"] is True
+
+    # the file breaks between the start of the check and its save
+    put(DAMAGED["truncated"])
+    broken = open(service.state_path(), "rb").read()
+    fresh = service.load()
+    with pytest.raises(service.SettingsDamaged):
+        service.save(fresh)
+    assert open(service.state_path(), "rb").read() == broken
