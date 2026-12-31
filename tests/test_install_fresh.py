@@ -179,6 +179,12 @@ def world(tmp_path):
     (src / "requirements.lock").write_text("# empty on purpose\n")
     (src / "frontend" / "dist").mkdir(parents=True)
     (src / "frontend" / "dist" / "index.html").write_text("<html>built</html>")
+    # The modes git records (0644, scripts 0755), not whatever the checkout's umask left: a box that checks out under umask 077 made these 0600/0700
+    # and the umask test then failed on the copied modes. The test sets the umask it wants for the install itself.
+    for path in [src, *src.rglob("*")]:
+        if path.is_symlink():
+            continue
+        path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o100 else 0o644)
     unit_dir, sites, enabled, ssl_dir = w / "units", w / "nginx-sites", w / "nginx-enabled", w / "nginx-ssl"
     for d in (unit_dir, sites, enabled, w / "bin", w / "sudoers", w / "wheels", w / "etc"):
         d.mkdir()
