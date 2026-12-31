@@ -751,3 +751,12 @@ def test_the_repair_goes_through_the_route_with_the_mfa_round_trip_and_keeps_the
     assert len(kept) == 1 and kept[0].read_bytes() == b""
     assert any(e["action"] == "upgrade.settings_recovered" and e["details"]["kept_as"] == kept[0].name for e in armed.audit())
     assert armed.post(armed.apply_body()).status_code != 409 or armed.post(armed.apply_body()).json()["reason"] != "settings_damaged"
+
+
+def test_a_non_admin_cannot_repair_the_settings_file_and_nothing_changes(armed):
+    Path(service.state_path()).write_bytes(b"{cut")
+    for who in ("00uUSER",):
+        r = requests.post(armed.base_url + "/api/upgrade/settings", json={"repair_settings": True}, headers=_who(who), timeout=10)
+        assert r.status_code == 403, r.text
+    assert Path(service.state_path()).read_bytes() == b"{cut"
+    assert not list(Path(service.state_path()).parent.glob("update_check.json.damaged-*"))
