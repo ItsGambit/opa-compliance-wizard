@@ -3,5 +3,5 @@
 -r requirements.txt
 pytest>=8.0
 requests>=2.31
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 pytest-timeout==2.4.0       # a hung test fails after the ceiling in pyproject.toml instead of holding a worker for ever
