@@ -375,3 +375,15 @@ hex-token | server/install.sh | d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2
 hex-token | tools/push_check_allow.txt | d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2ed6d165f3a90c3ad | the allow file lists the pinned public check value it allows (history scan)
 hex-token | server/install.sh | b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6 | pinned public check value for the installer's no-operator switch (restated in the P4 round)
 hex-token | tools/push_check_allow.txt | b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6 | the allow file lists the pinned public check value it allows (history scan)
+# Built website pages (website/dist), as the release check's site scan sees them: paths are relative to the built site. Each value is public or made up.
+owner-domain config #1 | index.html | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
+owner-domain config #1 | */index.html | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
+owner-domain config #1 | robots.txt | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
+owner-domain config #1 | sitemap.xml | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
+owner-domain config #1 | .htaccess | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
+owner-domain config #1 | .well-known/security.txt | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
+owner-domain config #1 | install/verify/index.html | apps\.ruchir\.pw | the public key-check page named in the verify guide (by design since 5.46.0), in the built site
+host-name | install/verify/index.html | apps\.ruchir\.pw | the public key-check page named in the verify guide, in the built site
+base64-token | install/*index.html | RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr\+f7So4QAvmFg77qt3/Fcr2Ka | the published release public key, in the built install pages
+okta-id | install/server/index.html | 0oa1b2c3d4e5f6g7h8i9 | made-up client id in the built install guide
+home-path | install/computer/index.html | C:\\Users\\you&gt; | made-up Windows prompt in the built install guide
