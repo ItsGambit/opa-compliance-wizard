@@ -871,8 +871,8 @@ GB = 1024 ** 3
 
 
 def _disk(mon, monkeypatch, free_gb=62.0, work_gb=0.0, total_gb=100):
-    """A 100 GB volume whose free space follows `state`: `used_gb` is the rest, `work` the bytes in <data>/backup-work (sparse
-    files, so no real disk is used)."""
+    """A `total_gb` volume (100 GB unless a test says otherwise) whose free space follows `state`: `used` is the rest in bytes, `work`
+    the GB in <data>/backup-work (sparse files, so no real disk is used)."""
     total = total_gb * GB
     state = {"used": total - free_gb * GB - work_gb * GB, "work": work_gb}
     workdir = os.path.join(mon.data_dir, "backup-work")
@@ -917,12 +917,98 @@ def test_bytes_growing_in_the_backup_work_folder_are_not_counted(mon, monkeypatc
     state, set_work = _disk(mon, monkeypatch)
     mon.start_up()
     _run_minutes(mon, 40)
-    for i in range(15):                       # a large archive copied slowly: 1 GB a minute for 15 minutes
+    for i in range(15):                       # the temporary database copy growing slowly: 1 GB a minute for 15 minutes
         set_work(i + 1)
         _run_minutes(mon, 1)
         it = _item(mon, "disk.free")
         assert it["state"] == "ok", (i, it["reading"])
         assert "full in" not in it["reading"]
+
+
+def _partial_setup(mon, monkeypatch, same_device=True, name="ocw-backup-20261231T000000Z.tar.gz.age.partial", unreadable=False):
+    """A 28 GB volume with 17.5 GB free (the lab's figures) and a backup folder registered as the destination provider. Returns
+    (state, grow), where grow(gb) sets the file `name` in the folder to `gb` GB (sparse) and adds the same to the used bytes."""
+    state, _ = _disk(mon, monkeypatch, free_gb=17.5, total_gb=28)
+    dest = os.path.join(mon.data_dir, "dest-folder")
+    if not unreadable:
+        os.makedirs(dest, exist_ok=True)
+    mon.register_provider("backup_destination", lambda: dest)
+    if not same_device:
+        real_stat = os.stat
+
+        class _Other(object):
+            def __init__(self, st):
+                self._st = st
+                self.st_dev = st.st_dev + 1
+
+            def __getattr__(self, k):
+                return getattr(self._st, k)
+
+        def fake_stat(path, *a, **kw):
+            st = real_stat(path, *a, **kw)
+            return _Other(st) if str(path) == dest else st
+        monkeypatch.setattr(os, "stat", fake_stat)
+    grown = {"gb": 0.0}
+
+    def grow(gb):
+        state["used"] += (gb - grown["gb"]) * GB
+        grown["gb"] = gb
+        with open(os.path.join(dest, name), "wb") as f:
+            f.truncate(int(gb * GB))
+    return state, grow
+
+
+def test_a_backup_archive_being_written_on_the_data_volume_is_not_a_fill(mon, monkeypatch):
+    state, grow = _partial_setup(mon, monkeypatch)
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for i in range(15):                       # the archive streams into <folder>/ocw-backup-*.partial: 0.1 GB a minute for 15 minutes
+        grow(0.1 * (i + 1))
+        _run_minutes(mon, 1)
+        it = _item(mon, "disk.free")
+        assert it["state"] == "ok", (i, it["reading"])
+        assert "full in" not in it["reading"]
+
+
+def test_the_same_archive_growth_in_a_folder_on_another_volume_is_unaffected_by_the_exclusion(mon, monkeypatch):
+    state, grow = _partial_setup(mon, monkeypatch, same_device=False)
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for i in range(15):
+        grow(0.1 * (i + 1))                   # those bytes are on the data volume in this test, and another volume's file is not ours to leave out
+        _run_minutes(mon, 1)
+    it = _item(mon, "disk.free")
+    assert it["state"] == "critical" and it["projection_hours"] is not None, it["reading"]
+
+
+def test_a_growing_file_in_the_backup_folder_that_is_not_a_partial_still_counts(mon, monkeypatch):
+    state, grow = _partial_setup(mon, monkeypatch, name="something-else.bin")
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for i in range(15):
+        grow(0.1 * (i + 1))
+        _run_minutes(mon, 1)
+    it = _item(mon, "disk.free")
+    assert it["state"] == "critical" and it["projection_hours"] is not None, it["reading"]
+
+
+def test_an_unreadable_backup_folder_counts_as_zero_and_never_raises(mon, monkeypatch):
+    state, grow = _partial_setup(mon, monkeypatch, unreadable=True)     # the folder does not exist
+    mon.start_up()
+    _run_minutes(mon, 3)
+    assert _item(mon, "disk.free")["state"] == "ok"
+    assert mon._backup_work_bytes() == 0
+    os.makedirs(os.path.join(mon.data_dir, "dest-folder"))
+    real_scandir = os.scandir
+
+    def boom(path):
+        if str(path).endswith("dest-folder"):
+            raise PermissionError(13, "denied")
+        return real_scandir(path)
+    monkeypatch.setattr(os, "scandir", boom)
+    _run_minutes(mon, 3)
+    assert mon._backup_work_bytes() == 0
+    assert _item(mon, "disk.free")["state"] == "ok"
 
 
 def test_the_same_growth_outside_the_work_folder_is_critical(mon, monkeypatch):

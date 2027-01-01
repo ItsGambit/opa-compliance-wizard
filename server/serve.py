@@ -7979,6 +7979,7 @@ def _make_health_monitor():
     monitor.register_provider("log_writer", lambda: {"dropped": ocwlog.APP.stats()["dropped_total"], "queue": ocwlog.APP.stats()["queue_depth"],
                                                     "writable": ocwlog.APP.stats()["write_errors"] == 0})
     monitor.register_provider("log_queue", lambda: ocwlog.APP.stats()["queue_depth"])
+    monitor.register_provider("backup_destination", _backup_destination)   # the archive being written there is not a fill (memory only, never a file read)
     monitor.register_provider("inflight", obs_http.inflight_over)   # a request that waits more than 30 s is named while it waits
     ocwlog.JOB_HOOK = monitor.marker.note_jobs   # a stop names the jobs it interrupted (logs/run.json carries the running list)
     ocwlog.JOB_FINISHED_HOOK = lambda job, outcome, ms, rows, reason: monitor.note_job(job, outcome, ms=ms, rows=rows, reason=reason)   # System health shows how each job really ended
@@ -8114,16 +8115,22 @@ def _log_scrub_sources():
     return secrets, [], _backup_path_roots()
 
 
+def _backup_destination():
+    """The backup folder as the backup object last read it from the key file (memory only), or None."""
+    b = _backups_obj[0]
+    view = b.keys_view_cached if b is not None else None
+    dest = getattr(view, "destination", None) if view is not None else None
+    return dest if isinstance(dest, str) and os.path.isabs(dest) and len(dest) > 1 else None
+
+
 def _backup_path_roots():
     """5.72.0 (design F-H2): the folders no log line, diagnostics file or alert may print: the backup folder (root's choice, often named for a
     customer or a box) and the updater's folder, shown as <backup-folder> and <updater>. Memory only: the log writer thread calls this once a
     second and must never open a file, so it reads the key file view the backup object already holds."""
     roots = []
     try:
-        b = _backups_obj[0]
-        view = b.keys_view_cached if b is not None else None
-        dest = getattr(view, "destination", None) if view is not None else None
-        if isinstance(dest, str) and os.path.isabs(dest) and len(dest) > 1:
+        dest = _backup_destination()
+        if dest:
             roots.append((dest, "<backup-folder>"))
         roots.append((os.environ.get("OCW_UPDATER_DIR") or ocw_backup.DEFAULT_UPDATER_DIR, "<updater>"))
     except Exception as exc:  # noqa: BLE001  a failing lookup never stops a log line; the class goes to the process log only (never to the app log it feeds)

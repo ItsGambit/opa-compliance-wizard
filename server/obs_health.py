@@ -645,8 +645,8 @@ class HealthMonitor(object):
         if "disk_free_bytes" in readings:
             free, total, _, _ = gauges.disk_reading(self.data_dir)
             if total and free is not None:
-                # The temporary copy a backup makes in <data>/backup-work is not a fill: its bytes are left out, so a copy that
-                # grows for many minutes does not look like a leak. Bytes outside that folder still count in full.
+                # The temporary copy a backup makes in <data>/backup-work, and the archive it streams into the backup folder (when that is
+                # on this volume), are not a fill: their bytes are left out, so a write that lasts many minutes does not look like a leak. Bytes outside that folder still count in full.
                 self.ring.add("disk_used_bytes", max(0, total - free - self._backup_work_bytes()), now)
         self.reserve.retake_if_clear(readings.get("open_fds"), gauges.fd_limit())
         self._eval_process(now, readings)
@@ -863,13 +863,27 @@ class HealthMonitor(object):
                       TODO["logw"] if state != "ok" else None, now)
 
     def _backup_work_bytes(self):
-        """Bytes in <data_dir>/backup-work (a few files; one scan). A missing or unreadable folder counts as 0."""
+        """Bytes a backup is writing on the data volume, which are not a fill: the files in <data_dir>/backup-work (a few files; one scan)
+        and the `ocw-backup-*.partial` archive streamed into the backup folder, only when that folder is on the same device as the data
+        folder (the provider 'backup_destination' names it). A missing or unreadable folder counts as 0; this never raises."""
+        total = self._scan_bytes(os.path.join(self.data_dir, "backup-work"), lambda n: True)
+        try:
+            dest = self._provider("backup_destination")
+            if isinstance(dest, str) and os.path.isabs(dest) and os.stat(dest).st_dev == os.stat(self.data_dir).st_dev:
+                total += self._scan_bytes(dest, lambda n: n.startswith("ocw-backup-") and n.endswith(".partial"))
+        except OSError:
+            pass
+        return total
+
+    @staticmethod
+    def _scan_bytes(folder, wanted):
+        """Sum of the sizes of the regular files directly in `folder` whose name passes `wanted`; no links, one scan, 0 on any error."""
         total = 0
         try:
-            with os.scandir(os.path.join(self.data_dir, "backup-work")) as it:
+            with os.scandir(folder) as it:
                 for e in it:
                     try:
-                        if e.is_file(follow_symlinks=False):
+                        if wanted(e.name) and e.is_file(follow_symlinks=False):
                             total += e.stat(follow_symlinks=False).st_size
                     except OSError:
                         continue
