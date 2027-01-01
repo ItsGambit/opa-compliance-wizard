@@ -18,6 +18,8 @@ vi.mock('./ExportButtons', () => ({ ExportButtons: () => null }))
 vi.mock('../utils/exportSections', () => ({ accessModelExportSections: () => [] }))
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+// the year the page shows for a scan built h hours ago (the fixtures are built from "now", so the year is never hard-coded)
+const yearOf = (h: number) => String(new Date(Date.now() - h * 3_600_000).getFullYear())
 const stored = (over: Partial<AccessModelResponse> = {}): AccessModelResponse => ({
   model: { warnings: [] } as unknown as AccessModel, built_at: hoursAgo(6), age_seconds: 21600, source: 'cache', stale: false, very_stale: false,
   counts: { users: 3 }, warnings: 0, modified_at: null, ...over,
@@ -179,7 +181,7 @@ describe('AccessExplorer', () => {
     renderShell()
     const bar = (await screen.findByText(/This OPA scan is 2 days old\./)).closest('div')!
     await waitFor(() => expect(bar.textContent).toMatch(/The scheduled refresh on .*2026 did not finish its OPA part \(Stopped after 45 minutes\)\./))
-    expect(bar.textContent).toMatch(/Policies, groups and memberships: shown as of .*2026.*; changes since then are not included/)
+    expect(bar.textContent).toMatch(new RegExp(`Policies, groups and memberships: shown as of .*${yearOf(50)}.*; changes since then are not included`))
     expect(within(bar).getByRole('button', { name: 'Refresh OPA scan' })).toBeTruthy()
     expect(within(bar).queryByRole('link', { name: /Audit Log entry/ })).toBeNull()  // the Audit Log is for administrators
   })
@@ -198,7 +200,7 @@ describe('AccessExplorer', () => {
     renderShell()
     await screen.findByText('resource groups view')
     expect(screen.queryByText(/This OPA scan is/)).toBeNull()
-    expect(screen.getByText(/Policy grants come from the stored OPA scan \(.*2026.*\)\. Last-used figures come from the synced System Log archive/)).toBeTruthy()
+    expect(screen.getByText(new RegExp(`Policy grants come from the stored OPA scan \\(.*${yearOf(6)}.*\\)\\. Last-used figures come from the synced System Log archive`))).toBeTruthy()
   })
 
   it('while refreshing the bottom panel has a progress bar, Stop and the sentence that the scan stays on screen', async () => {
