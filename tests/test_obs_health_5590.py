@@ -867,6 +867,100 @@ def test_a_disk_filling_fast_is_critical_with_a_projection(mon, monkeypatch):
     assert "full in" in it["reading"]
 
 
+GB = 1024 ** 3
+
+
+def _disk(mon, monkeypatch, free_gb=62.0, work_gb=0.0, total_gb=100):
+    """A 100 GB volume whose free space follows `state`: `used_gb` is the rest, `work` the bytes in <data>/backup-work (sparse
+    files, so no real disk is used)."""
+    total = total_gb * GB
+    state = {"used": total - free_gb * GB - work_gb * GB, "work": work_gb}
+    workdir = os.path.join(mon.data_dir, "backup-work")
+    os.makedirs(workdir, exist_ok=True)
+
+    def set_work(gb):
+        state["work"] = gb
+        with open(os.path.join(workdir, "copy.tmp"), "wb") as f:
+            f.truncate(int(gb * GB))
+
+    set_work(work_gb)
+    monkeypatch.setattr(gauges, "disk_reading",
+                        lambda p: (total - state["used"] - int(state["work"] * GB), total, 1_000_000, 1_000_000))
+    return state, set_work
+
+
+def test_one_step_of_disk_use_is_not_a_fill_rate(mon, monkeypatch):
+    state, _ = _disk(mon, monkeypatch)
+    mon.start_up()
+    _run_minutes(mon, 60)
+    state["used"] += 5 * GB                   # a kept backup file or a copy lands: one step, then flat
+    for _ in range(60):
+        _run_minutes(mon, 1)
+        it = _item(mon, "disk.free")
+        assert it["state"] == "ok", it["reading"]
+        assert it.get("projection_hours") is None
+        assert "full in" not in it["reading"]
+
+
+def test_a_temporary_copy_that_appears_and_goes_is_ok(mon, monkeypatch):
+    state, _ = _disk(mon, monkeypatch)
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for step in (+1, -1):
+        state["used"] += step * 5 * GB
+        for _ in range(35):
+            _run_minutes(mon, 1)
+            assert _item(mon, "disk.free")["state"] == "ok"
+
+
+def test_bytes_growing_in_the_backup_work_folder_are_not_counted(mon, monkeypatch):
+    state, set_work = _disk(mon, monkeypatch)
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for i in range(15):                       # a large archive copied slowly: 1 GB a minute for 15 minutes
+        set_work(i + 1)
+        _run_minutes(mon, 1)
+        it = _item(mon, "disk.free")
+        assert it["state"] == "ok", (i, it["reading"])
+        assert "full in" not in it["reading"]
+
+
+def test_the_same_growth_outside_the_work_folder_is_critical(mon, monkeypatch):
+    state, _ = _disk(mon, monkeypatch)
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for _ in range(15):
+        state["used"] += GB
+        _run_minutes(mon, 1)
+    it = _item(mon, "disk.free")
+    assert it["state"] == "critical" and it["projection_hours"] is not None and it["projection_hours"] < 24
+
+
+def test_free_space_under_the_floor_is_critical_during_a_step(mon, monkeypatch):
+    state, _ = _disk(mon, monkeypatch, free_gb=4.6)
+    mon.start_up()
+    _run_minutes(mon, 40)
+    state["used"] += 0.2 * GB
+    for _ in range(5):
+        _run_minutes(mon, 1)
+        assert _item(mon, "disk.free")["state"] == "critical"
+
+
+def test_a_missing_or_unreadable_work_folder_counts_as_zero(mon, monkeypatch):
+    state, set_work = _disk(mon, monkeypatch)
+    import shutil
+    shutil.rmtree(os.path.join(mon.data_dir, "backup-work"))
+    mon.start_up()
+    _run_minutes(mon, 3)
+    assert _item(mon, "disk.free")["state"] == "ok"
+    os.makedirs(os.path.join(mon.data_dir, "backup-work"))
+
+    def boom(path):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(os, "scandir", boom)
+    assert mon._backup_work_bytes() == 0
+
+
 def test_a_provider_that_raises_never_breaks_a_check(mon):
     mon.start_up()
     mon.register_provider("log_writer", lambda: 1 / 0)

@@ -645,7 +645,9 @@ class HealthMonitor(object):
         if "disk_free_bytes" in readings:
             free, total, _, _ = gauges.disk_reading(self.data_dir)
             if total and free is not None:
-                self.ring.add("disk_used_bytes", total - free, now)
+                # The temporary copy a backup makes in <data>/backup-work is not a fill: its bytes are left out, so a copy that
+                # grows for many minutes does not look like a leak. Bytes outside that folder still count in full.
+                self.ring.add("disk_used_bytes", max(0, total - free - self._backup_work_bytes()), now)
         self.reserve.retake_if_clear(readings.get("open_fds"), gauges.fd_limit())
         self._eval_process(now, readings)
         self._eval_disk_free(now)
@@ -860,6 +862,21 @@ class HealthMonitor(object):
             self._set("process.log_writer", "Log writer", "process", state, "%d lines dropped" % dropped,
                       TODO["logw"] if state != "ok" else None, now)
 
+    def _backup_work_bytes(self):
+        """Bytes in <data_dir>/backup-work (a few files; one scan). A missing or unreadable folder counts as 0."""
+        total = 0
+        try:
+            with os.scandir(os.path.join(self.data_dir, "backup-work")) as it:
+                for e in it:
+                    try:
+                        if e.is_file(follow_symlinks=False):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            return 0
+        return total
+
     def _rising_30(self, now, name):
         pts = self.ring.series(name, 1800, now)
         return len(pts) >= 5 and pts[-1][0] - pts[0][0] >= 1500 and pts[-1][1] > pts[0][1]
@@ -873,6 +890,8 @@ class HealthMonitor(object):
             return
         pct = 100.0 * free / total
         proj = gauges.project_hours(self.ring, "disk_used_bytes", total, now)
+        if proj is not None and not self._sustained_climb("disk_used_bytes", now):
+            proj = None       # a one-off step (a backup file, a copy) is not a fill rate; a real fill climbs through both halves
         warn_pct, crit_pct = float(self._setting("disk_warn_percent", 15)), float(self._setting("disk_critical_percent", 5))
         was = self._prev_state("disk.free")
         wide_w = 1.0 / HYSTERESIS if was in ("warning", "critical") else 1.0   # a floor it has dropped under is cleared only 10% above it
