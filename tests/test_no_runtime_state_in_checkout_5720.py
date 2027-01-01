@@ -26,16 +26,30 @@ def _checkout_state():
     return sorted(ln for ln in out if "__pycache__" not in ln and ".pytest_cache" not in ln)
 
 
-def test_a_scratch_run_of_the_backup_state_tests_leaves_the_checkout_unchanged():
+def _scratch_run_leaves_the_checkout_unchanged(*pytest_args):
+    for leftover in ("audit_log.jsonl", ".audit_log.jsonl.lock"):        # ignored files an earlier leaky run left: without this the check sees no change when they already exist
+        try:
+            os.remove(REPO / leftover)
+        except FileNotFoundError:
+            pass
     before = _checkout_state()
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     env.pop("OPA_DATA_DIR", None)          # the case that wrote into the checkout: no data folder set
-    proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0",
-                           "tests/test_http_authz_matrix.py", "-k", "backups", "tests/test_backup_routes_5720.py"],
+    proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0", *pytest_args],
                           cwd=REPO, env=env, capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stdout[-1500:]
     after = _checkout_state()
     assert after == before, f"the test run changed the checkout: {sorted(set(after) ^ set(before))}"
+
+
+def test_a_scratch_run_of_the_backup_state_tests_leaves_the_checkout_unchanged():
+    _scratch_run_leaves_the_checkout_unchanged("tests/test_http_authz_matrix.py", "-k", "backups", "tests/test_backup_routes_5720.py")
+
+
+def test_a_scratch_run_of_a_rebuild_route_test_leaves_no_audit_log_in_the_checkout():
+    """A rebuild route starts a background derive that writes its audit line; it must finish while the fixtures that redirect the audit log still hold
+    (found by the random-order mirror: the guard above failed when it ran before the leaking test)."""
+    _scratch_run_leaves_the_checkout_unchanged("tests/test_change_history_routes_p1.py::test_the_feature_never_builds_an_okta_or_opa_client")
 
 
 @pytest.mark.parametrize("name", ["backup-app-state.json", "backup-state.json", "addons_state.json", "audit_log.jsonl", "banner_config.json",

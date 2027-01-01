@@ -331,10 +331,12 @@ def _fresh_storage_state(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def _settle_history_derives():
+def _settle_history_derives(never_write_the_real_audit_log, never_write_state_into_the_checkout):
     """A Change history derive started in the background by one test (a refresh job, a rebuild route) must be finished before the next test starts: it would
     otherwise run against the NEXT test's archive (the path is patched per test, the environment id is the same constant) and add a marker version halfway
-    through that test's own snapshots (tracker: test_change_history_wiring_p1, 2 == 1 on CI). Same cure as settle_background in test_refresh_job_5510."""
+    through that test's own snapshots (tracker: test_change_history_wiring_p1, 2 == 1 on CI). Same cure as settle_background in test_refresh_job_5510.
+    It asks for the two fixtures that redirect the audit log and the data folder so that they are torn down AFTER this wait: autouse fixtures are set up in name
+    order, so without them this one was torn down last and a derive finishing in its wait wrote its audit line into the checkout (random-order mirror, 5.72.0)."""
     yield
     import sys
     import time

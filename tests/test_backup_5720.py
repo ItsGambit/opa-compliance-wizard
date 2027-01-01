@@ -339,6 +339,38 @@ def test_second_run_waits_for_the_first_and_sync_can_see_it(env):
         backup._running.release()
 
 
+def test_first_save_failing_does_not_leave_the_backup_lock_held(env):
+    """A full data folder at the first settings save of a run (before the try) must not keep the lock: syncs, upgrades and later backups wait on it."""
+    import errno
+    env.check(env.add_key())
+    real_save, calls = env.b.save, []
+
+    def flaky_save():
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_save()
+    env.b.save = flaky_save
+    try:
+        try:
+            env.b.run_backup("schedule")
+        except OSError:
+            pass                                    # the unfixed code lets the error out with the lock still held
+        assert backup.is_running() is False
+        got = backup._running.acquire(blocking=False)
+        if got:
+            backup._running.release()
+        assert got, "the backup lock is still held after the first save failed"
+        assert env.b.run_backup("manual").get("reason") != "running"
+    finally:
+        env.b.save = real_save
+        backup._running_flag[0] = False
+        try:
+            backup._running.release()               # free it whatever state the run left, so a red run does not poison later tests
+        except RuntimeError:
+            pass
+
+
 def test_stale_partial_and_work_copy_are_cleaned_at_next_run(env):
     env.check(env.add_key())
     junk = os.path.join(env.dest, "ocw-backup-20200101T000000Z.tar.gz.age.partial")

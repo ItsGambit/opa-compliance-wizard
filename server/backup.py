@@ -890,7 +890,11 @@ class Backups(object):
             self.state()["running_since"] = {"at": _iso(self.ctx.clock()), "attempt": attempt, "trigger": trigger}
             self._run_at = self.state()["running_since"]["at"]
             self.state()["stall_logged"] = None
-            self.save()
+            try:
+                self.save()
+            except OSError as exc:      # a full or read-only data folder here must not leave the lock held: go on, the run fails in its own try and the finally releases it
+                self._log("ERROR", "backup.job_crashed", "The backup settings file could not be saved.", step="save", err=type(exc).__name__,
+                          errno=exc.errno if isinstance(exc.errno, int) else None, kind="bug")
         self._log("INFO", "job.started", "Job started.", job="backup", trigger=trigger, attempt=attempt, correlation_id=cid)
         res = {"ok": False, "reason": "error"}
         try:
