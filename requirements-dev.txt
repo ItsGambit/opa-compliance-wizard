@@ -1,7 +1,7 @@
 # Dev/test-only dependencies -- NOT installed in production deploys
 # (server/deploy.sh installs from requirements.txt only, unchanged).
 -r requirements.txt
-pytest>=8.0
+pytest>=9.2.0
 requests>=2.31
 pytest-xdist==3.8.0
 pytest-timeout==2.4.0       # a hung test fails after the ceiling in pyproject.toml instead of holding a worker for ever
