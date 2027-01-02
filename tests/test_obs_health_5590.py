@@ -56,6 +56,7 @@ def mon(tmp_path, monkeypatch):
         updater_run_fn=lambda: None, boot_fn=lambda: None)
     m.logged = logged
     m.clock_obj = clock
+    m._mono = clock       # 5.72.1: the fake clock also drives the monotonic readings; a test of a clock jump gives _mono its own Clock
     m.fds = {"v": 200}
     m.register_provider("open_fds", lambda: m.fds["v"])
     yield m
@@ -196,6 +197,81 @@ def test_status_has_no_numbers_or_detail(mon):
     assert set(st) == {"state", "parts", "notice", "alerting_on"}
     assert st["state"] == "ok" and st["notice"] is None
     assert {p["key"] for p in st["parts"]} == {"database", "disk", "okta", "opa", "scheduler", "errors"}
+
+
+# ---- 5.72.1 (tracker 555): a wall-clock jump (a VM resume) is not a stopped scheduler ------------------
+def _sched_mon(mon):
+    mon.scheduler_poll_s = 300
+    mon.start_up()
+    mon._mono = Clock(5_000.0)                           # its own monotonic clock: the wall clock can now jump without it
+    mon.note_scheduler_tick(mon.clock_obj.advance(300))
+    mon.tick(mon.clock_obj.t)
+    assert _item(mon, "jobs.scheduler")["state"] == "ok"
+    return mon
+
+
+def test_5721_an_eleven_hour_wall_clock_jump_is_not_a_critical_scheduler(mon):
+    _sched_mon(mon)
+    mon.clock_obj.advance(11 * 3600 + 19 * 60)           # the VM was saved and resumed: the wall clock moved, the monotonic one 1 s
+    mon._mono.advance(1)
+    mon.tick(mon.clock_obj.t)
+    assert _item(mon, "jobs.scheduler")["state"] == "ok"
+    assert mon.app_state()[0] == "ok"                    # strict /healthz answers 200
+    assert sum(1 for e in mon.logged if e[1] == "selfcheck.clock_jump") == 1      # the jump is logged once, not on every minute
+    mon.tick(mon.clock_obj.advance(60)); mon._mono.advance(60)
+    assert sum(1 for e in mon.logged if e[1] == "selfcheck.clock_jump") == 1
+
+
+def test_5721_a_real_stall_is_still_critical_on_both_clocks(mon):
+    _sched_mon(mon)
+    for _ in range(16):                                   # 16 minutes with no tick (3 x 300 s = 15 minutes), both clocks move
+        mon.clock_obj.advance(60); mon._mono.advance(60)
+        mon.tick(mon.clock_obj.t)
+    assert _item(mon, "jobs.scheduler")["state"] == "critical"
+
+
+def test_5721_a_stall_is_critical_even_when_the_wall_clock_also_jumped(mon):
+    _sched_mon(mon)
+    mon.clock_obj.advance(11 * 3600)
+    mon._mono.advance(16 * 60)                            # really stopped for 16 minutes AND the wall clock jumped
+    mon.tick(mon.clock_obj.t)
+    assert _item(mon, "jobs.scheduler")["state"] == "critical"
+
+
+def test_5721_without_a_monotonic_baseline_the_wall_clock_is_used(mon):
+    """After a restart the process has no tick and no baseline (the first tick sets both): with a tick stamped without a
+    monotonic reading the wall clock alone decides, exactly as in 5.72.0."""
+    mon.scheduler_poll_s = 300
+    mon.start_up()
+    mon.note_scheduler_tick(mon.clock_obj.t)
+    mon._sched_mono = None                                # what a state without a baseline looks like
+    mon.tick(mon.clock_obj.advance(16 * 60))
+    assert _item(mon, "jobs.scheduler")["state"] == "critical"
+
+
+def test_5721_a_wall_clock_stepped_back_is_not_critical(mon):
+    _sched_mon(mon)
+    mon.clock_obj.advance(-3 * 3600)
+    mon._mono.advance(60)
+    mon.tick(mon.clock_obj.t)
+    assert _item(mon, "jobs.scheduler")["state"] == "ok"
+
+
+# ---- 5.72.1 (tracker 560 item 1): Off is not OK ------------------------------------------------------
+def test_5721_a_group_whose_only_item_is_off_is_off_and_a_mixed_group_is_ok():
+    assert obs_health.worst(["off"]) == "off"
+    assert obs_health.worst(["off", "off"]) == "off"
+    assert obs_health.worst(["ok", "off"]) == "ok"
+    assert obs_health.worst(["off", "unknown"]) == "unknown"
+    assert obs_health.worst(["off", "warning", "ok"]) == "warning"
+    assert obs_health.worst([]) == "ok"
+
+
+def test_5721_the_alerting_group_with_no_channel_reads_off_not_ok(mon):
+    mon.start_up()
+    sec = next(s for s in mon.system_health()["sections"] if s["key"] == "alerting")
+    assert [i["state"] for i in sec["items"]] == ["off"]
+    assert sec["state"] == "off" and sec["items"][0]["what_to_do"]
 
 
 # ---- V-15: a stopped scheduler is Critical within 3 poll intervals -------------------------------------

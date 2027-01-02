@@ -292,6 +292,79 @@ def test_privilege_overlay_and_archive_evidence_labels(db):
     assert rows["ra1"]["granted_evidence"] == "predates_archive"  # assigned 2026-01-01, archive starts 2026-02-02
 
 
+def _grant(uuid, when, user, role, kind="grant", by="boss@example.com"):
+    return audit_store._normalize_live_event({
+        "uuid": uuid, "eventType": "user.account.privilege." + kind, "published": when,
+        "actor": {"alternateId": by}, "outcome": {"result": "SUCCESS"},
+        "target": [{"id": user, "type": "User"}] + ([{"id": "r-" + uuid, "type": "ROLE", "displayName": role}] if role else [])})
+
+
+def _role(rid, label, typ, created):
+    return {"id": rid, "label": label, "type": typ, "status": "ACTIVE", "assignmentType": "USER", "created": created}
+
+
+def test_5721_each_assignment_cites_its_own_grant_event_not_the_users_newest(db):
+    """5.72.0 gave every role of a user the user's newest grant event (any role). Two roles, two grant dates, plus a later
+    grant of a third role and a later re-grant of the first: each row must cite its own event (tracker 560, item 3)."""
+    roles = {"00u2": [_role("ra1", "Help Desk administrator", "HELP_DESK_ADMIN", "2026-02-01T00:00:03.000Z"),
+                      _role("ra2", "Read-only administrator", "READ_ONLY_ADMIN", "2026-10-11T09:00:02.000Z")]}
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant("e1", "2026-02-01T00:00:00.000Z", "00u2", "Help Desk administrator", by="a@example.com"),
+        _grant("e2", "2026-10-11T09:00:00.000Z", "00u2", "Read-only administrator", by="b@example.com"),
+        _grant("e3", "2026-10-19T10:00:00.000Z", "00u2", "Application administrator", by="c@example.com"),
+        _grant("e4", "2026-12-14T10:00:00.000Z", "00u2", "Help Desk administrator", by="d@example.com"),
+    ], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u2"], roles=roles), captured_at="2026-12-20T00:00:00.000Z")
+    rows = {x["role_assignment_id"]: x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "active"}
+    assert rows["ra1"]["last_grant_event"]["published"] == "2026-02-01T00:00:00.000Z" and rows["ra1"]["last_grant_event"]["by"] == "a@example.com"
+    assert rows["ra2"]["last_grant_event"]["published"] == "2026-10-11T09:00:00.000Z" and rows["ra2"]["last_grant_event"]["by"] == "b@example.com"
+    assert rows["ra1"]["granted_evidence"] == "event" and rows["ra2"]["granted_evidence"] == "event"
+
+
+def test_5721_no_matching_event_is_none_never_another_roles_event(db):
+    """Wrong evidence is worse than none: the user's only events are for other roles or for a much later date."""
+    roles = {"00u2": [_role("ra1", "Help Desk administrator", "HELP_DESK_ADMIN", "2026-03-01T00:00:00.000Z"),
+                      _role("ra2", "Read-only administrator", "READ_ONLY_ADMIN", "2026-03-02T00:00:00.000Z"),
+                      _role("ra3", "Report administrator", "REPORT_ADMIN", None)]}
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant("e0", "2026-02-01T00:00:00.000Z", "00uOTHER", "Help Desk administrator"),      # the archive starts 2026-02-01
+        _grant("e1", "2026-12-14T10:00:00.000Z", "00u2", "Help Desk administrator"),          # same role, 9 months after the assignment
+        _grant("e2", "2026-10-19T10:00:00.000Z", "00u2", "Application administrator"),        # another role
+        _grant("e3", "2026-10-20T10:00:00.000Z", "00u2", None),                               # an event with no role at all
+    ], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u2"], roles=roles), captured_at="2026-12-20T00:00:00.000Z")
+    rows = {x["role_assignment_id"]: x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "active"}
+    for rid in ("ra1", "ra2", "ra3"):
+        assert rows[rid]["last_grant_event"] is None, rid
+        assert rows[rid]["granted_evidence"] == "none_in_archive", rid
+
+
+def test_5721_role_names_match_across_wording_differences(db):
+    """The event's role name and the assignment's label are worded differently for some roles (case, hyphen, Organization/Org)."""
+    roles = {"00u2": [_role("ra1", "Super administrator", "SUPER_ADMIN", "2026-05-01T00:00:00.000Z"),
+                      _role("ra2", "Read-only Administrator", "READ_ONLY_ADMIN", "2026-05-02T00:00:00.000Z")]}
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant("e1", "2026-05-01T00:00:01.000Z", "00u2", "Super Organization Administrator"),
+        _grant("e2", "2026-05-02T00:00:01.000Z", "00u2", "Read-only administrator"),
+    ], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u2"], roles=roles), captured_at="2026-06-01T00:00:00.000Z")
+    rows = {x["role_assignment_id"]: x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "active"}
+    assert rows["ra1"]["last_grant_event"]["published"] == "2026-05-01T00:00:01.000Z"
+    assert rows["ra2"]["last_grant_event"]["published"] == "2026-05-02T00:00:01.000Z"
+
+
+def test_5721_unknown_user_gets_one_row_per_role(db):
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant("e1", "2026-05-01T00:00:00.000Z", "00uNEW", "Help Desk administrator"),
+        _grant("e2", "2026-05-03T00:00:00.000Z", "00uNEW", "Read-only administrator"),
+        _grant("e3", "2026-06-03T00:00:00.000Z", "00uNEW", "Help Desk administrator"),
+    ], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u1"]), captured_at="2026-07-01T00:00:00.000Z")
+    unk = [x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "unknown"]
+    assert {(x["role_label"], x["last_grant_event"]["published"]) for x in unk} == {
+        ("Help Desk administrator", "2026-06-03T00:00:00.000Z"), ("Read-only administrator", "2026-05-03T00:00:00.000Z")}
+
+
 def test_revoke_events_in_the_archive_are_overlaid(db):
     audit_store._insert_rows(audit_store._get_connection(), ENV, [audit_store._normalize_live_event({
         "uuid": "rv1", "eventType": "user.account.privilege.revoke", "published": "2026-10-01T12:00:00.000Z",

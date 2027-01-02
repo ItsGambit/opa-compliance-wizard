@@ -891,3 +891,50 @@ def test_f3_a_file_that_cannot_be_read_is_retried_quietly_every_tick_without_aud
     for _ in range(5):
         assert st._poll_acknowledgement() is False
     assert len(world.audit) == n                                        # retried each tick (a read), but no audit line and no alert
+
+
+# ---- 5.72.1 (tracker 555, 558 item 1): a wall-clock jump (a VM resume) must not leave the reading "over 12 hours old" for hours ----
+def test_5721_a_wall_clock_jump_starts_a_new_check_at_once(world):
+    st = world.state
+    mono = Clock(10_000.0)
+    st._mono = mono
+    st._clock_ref = (world.clock.t, mono.t)                   # what the loop takes at its start
+    st.record(reading("encrypted", clock=world.clock))
+    started = []
+    st.check_now = lambda wait=False: started.append(world.clock.t) or True
+    world.clock.t += 11 * 3600 + 19 * 60                       # the VM was saved and resumed
+    mono.t += 1
+    assert st.view()["detected_status"] == "cant_tell"         # the aged reading is shown honestly until the new check finishes
+    assert st._poll_clock() is True and len(started) == 1      # the jump is seen and a check starts now
+    assert st._poll_clock() is False and len(started) == 1     # one check per jump, not one per poll
+    st.record(reading("encrypted", clock=world.clock))         # the check finishes
+    assert st.view()["detected_status"] == "encrypted"
+
+
+def test_5721_no_jump_no_extra_check_and_a_step_back_also_checks(world):
+    st = world.state
+    mono = Clock(10_000.0)
+    st._mono = mono
+    st._clock_ref = (world.clock.t, mono.t)
+    started = []
+    st.check_now = lambda wait=False: started.append(1) or True
+    for _ in range(5):                                          # five normal polls: both clocks move together
+        world.clock.t += 60
+        mono.t += 60
+        assert st._poll_clock() is False
+    world.clock.t -= 3 * 3600                                   # stepped back: the reading would be "from the future"
+    mono.t += 60
+    assert st._poll_clock() is True and len(started) == 1
+
+
+def test_5721_a_real_stall_of_thirteen_hours_on_both_clocks_still_reads_cant_tell(world):
+    st = world.state
+    mono = Clock(10_000.0)
+    st._mono = mono
+    st._clock_ref = (world.clock.t, mono.t)
+    st.record(reading("encrypted", clock=world.clock))
+    world.clock.t += 13 * 3600
+    mono.t += 13 * 3600
+    st.check_now = lambda wait=False: True
+    assert st._poll_clock() is False                           # no jump: the 6-hour timer is what starts the check
+    assert st.view()["detected_status"] == "cant_tell"

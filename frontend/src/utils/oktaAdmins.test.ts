@@ -13,7 +13,7 @@ describe('okta admin wording', () => {
     expect(scopeText(adminRow({ scope: 'unscoped', role_type: 'CUSTOM', custom_role: 'Auditor', resource_set: 'All users' }))).toBe('Resource set: All users')
     expect(scopeText(adminRow({ status: 'removed' }))).toBe('—')
     expect(evidenceText(adminRow({ granted_evidence: 'predates_archive' }))).toBe('Before the archive began')
-    expect(evidenceText(adminRow({ granted_evidence: 'none_in_archive' }))).toBe('No privilege event in the archive')
+    expect(evidenceText(adminRow({ granted_evidence: 'none_in_archive' }))).toBe('No matching event in the archive')
     expect(statusText(adminRow({ status: 'unknown' }))).toContain('unknown')
     expect(oktaStateText('ABSENT')).toBe('not found')
     expect(oktaStateText('PASSWORD_EXPIRED')).toBe('password expired')
