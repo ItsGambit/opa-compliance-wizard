@@ -465,7 +465,9 @@ def _privilege_overlay(environment_id, since=None, until=None):
         raw = row["raw"] if isinstance(row.get("raw"), dict) else {}
         targets = [t for t in (raw.get("target") or []) if isinstance(t, dict)]
         user = next((t for t in targets if t.get("type") == "User"), None)
-        role = next((t for t in targets if t.get("type") == "ROLE"), None)
+        # the role: the SAME extraction the Admin Privilege Grants report uses (audit_store._grant_role_target: ROLE, else ROLE_ASSIGNED, a
+        # name of "unknown" is no name), so the two screens cannot name different roles for one event
+        role = audit_store._grant_role_target(targets)
         if not user or not isinstance(user.get("id"), str) or not user["id"]:
             continue
         actor = raw.get("actor") if isinstance(raw.get("actor"), dict) else {}
