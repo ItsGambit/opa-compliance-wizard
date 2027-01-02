@@ -114,9 +114,11 @@ OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 # file) matter only to a fresh install or migration; an existing server gets the root storage check through the updater's own refresh. No operator is needed.
 # 5.72.0: the uninstall now also removes the backup folder's service drop-in (60-ocw-backup-destination.conf); nothing in this script is new for an existing
 # server, and no operator is needed.
+# 5.72.1: the migration from the old single-folder layout also moves the two-person marker and the kept damaged copies of the updates settings file, and the
+# install-time copy leaves them out; both matter only to a migration or a fresh install, and no operator is needed for an existing server.
 # (read by tools/release.py, not by this script)
 # shellcheck disable=SC2034
-OCW_INSTALL_SH_NO_OPERATOR_ACTION="8c2ccd85727c32f95929f6b8d584f482a7d2ddbfab61d9955c7ecd7511ac4f99"
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="c7ac8117b89599b33a111e775e861112ce4046f883f21fd9e8f68a28408da1ab"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
@@ -646,7 +648,13 @@ fi
 
 # --- the plan ------------------------------------------------------------------------------------------------
 
-DATA_FILES="audit_store.db audit_store.db-wal audit_store.db-shm audit_log.jsonl .audit_log.jsonl.lock access_control.json banner_config.json environments.json update_check.json release_keys.local.json okta-apps-policies-capture.json"
+DATA_FILES="audit_store.db audit_store.db-wal audit_store.db-shm audit_log.jsonl .audit_log.jsonl.lock access_control.json banner_config.json environments.json update_check.json update_check.json.two-person release_keys.local.json okta-apps-policies-capture.json"
+# 5.72.1: the kept damaged copies of the updates settings file travel with it (names carry a time, so they are listed here, not written out above)
+if [ -n "$LEGACY_DIR" ]; then
+  for _d in "$LEGACY_DIR"/update_check.json.damaged-*; do
+    if [ -e "$_d" ]; then DATA_FILES="$DATA_FILES $(basename -- "$_d")"; fi
+  done
+fi
 ALL_UNITS=""
 if [ -n "$SERVICE_NAME" ]; then
   ALL_UNITS="$SERVICE_NAME"
@@ -1181,7 +1189,7 @@ if [ "$MODE" != "reinstall" ]; then
     tar -C "$SOURCE_DIR" \
       --exclude=./.git --exclude=./.venv --exclude=./frontend/node_modules --exclude=__pycache__ --exclude=./.pytest_cache \
       --exclude='./audit_store.db*' --exclude=./audit_log.jsonl --exclude=./.audit_log.jsonl.lock --exclude=./access_control.json \
-      --exclude=./banner_config.json --exclude=./environments.json --exclude=./update_check.json --exclude=./release_keys.local.json --exclude=./okta-apps-policies-capture.json \
+      --exclude=./banner_config.json --exclude=./environments.json --exclude=./update_check.json --exclude=./update_check.json.two-person --exclude='./update_check.json.damaged-*' --exclude=./release_keys.local.json --exclude=./okta-apps-policies-capture.json \
       --exclude=./.env --exclude=./.deploy.conf --exclude=./.deploy.lock --exclude=./.nginx-deploy-backup --exclude='./*.csv' \
       --exclude=./TestCreds.txt --exclude=./ubuntuserver.txt --exclude=./frontend/dist.new --exclude=./frontend/dist.old \
       -cf - . | tar -C "$REL" -xf -

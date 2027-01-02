@@ -851,6 +851,8 @@ if [ "$DEPLOY_SH_PHASE" = "1" ]; then
     --exclude 'audit_store.db.*' \
     --exclude '.env' \
     --exclude 'update_check.json' \
+    --exclude 'update_check.json.two-person' \
+    --exclude 'update_check.json.damaged-*' \
     --exclude 'release_keys.local.json' \
     --exclude 'okta-apps-policies-capture.json' \
     --exclude '.deploy.conf' \

@@ -593,6 +593,11 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
         </section>
       )}
 
+      {/* 5.72.1 review F7: a damaged settings file loads as "nothing chosen yet", so the first-run card is drawn instead of the settings card that
+          holds the notice. The notice is drawn here in that case and in the settings card otherwise: one at a time, never twice. */}
+      {status.check.prompt_needed && status.check.settings_damaged && (
+        <section className="card p-4" aria-label="Updates settings file"><SettingsDamagedBanner status={status} /></section>
+      )}
       {status.check.prompt_needed && !notNow && <FirstRunCard status={status} onNotNow={() => setNotNow(true)} />}
       {status.check.prompt_needed && notNow && (
         <section className="card p-4 flex items-center justify-between gap-3 flex-wrap">

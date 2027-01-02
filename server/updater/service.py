@@ -504,6 +504,12 @@ def save(data):
             os.unlink(_sentinel_path())
         except FileNotFoundError:
             pass
+        except OSError as exc:              # the file is already written with the rule off: a marker that stays is harmless (the file's own value wins); never fail the save (5.72.1 review F10)
+            try:
+                _engine().log_event("WARNING", "updater", "updater.marker_not_removed", "The two-person marker file could not be removed; the settings were saved.",
+                                    reason=os.strerror(exc.errno) if exc.errno else type(exc).__name__)
+            except Exception:  # noqa: BLE001 - logging must never break a save
+                pass
 
 
 def _set_aside():
