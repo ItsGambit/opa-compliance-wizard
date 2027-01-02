@@ -115,6 +115,7 @@ def _about_hours(h):
 def worst(states):
     """The worst state of a group. "off" (a feature nobody set up) never hides behind OK: a group whose every item is off is off,
     a group with at least one on-item takes that item's state (5.72.1; it returned "ok" for an all-off group before)."""
+    states = list(states)
     best = "ok"
     seen = False
     for s in states:
@@ -956,7 +957,7 @@ class HealthMonitor(object):
         age = wall_age
         if self._sched_mono is not None:
             mono_age = max(0.0, self._mono() - self._sched_mono)
-            age = min(max(0.0, wall_age), mono_age)
+            age = mono_age          # the monotonic age alone: a wall clock stepped back must not hide a scheduler that stopped
             if abs(wall_age - mono_age) > CLOCK_JUMP_S and self._sched_jump_logged != self._sched_tick:
                 self._sched_jump_logged = self._sched_tick
                 self.emit("INFO", "selfcheck.clock_jump", "The server's clock moved by more than it should have.")
@@ -1917,7 +1918,7 @@ class HealthMonitor(object):
         """ok / warning / critical for /healthz (Unknown and Off count as ok there)."""
         with self._lock:
             w = worst([i["state"] for i in self._items.values()])
-        return "ok" if w == "unknown" else w
+        return "ok" if w in ("unknown", "off") else w
 
     _alert_meta = None
 

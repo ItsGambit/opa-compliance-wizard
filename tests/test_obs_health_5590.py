@@ -257,6 +257,24 @@ def test_5721_a_wall_clock_stepped_back_is_not_critical(mon):
     assert _item(mon, "jobs.scheduler")["state"] == "ok"
 
 
+def test_5721_a_stopped_scheduler_is_still_critical_when_the_wall_clock_stepped_back(mon):
+    _sched_mon(mon)
+    mon.clock_obj.advance(-3 * 3600)                      # an NTP step back AND the scheduler really stopped for 16 minutes
+    mon._mono.advance(16 * 60)
+    mon.tick(mon.clock_obj.t)
+    assert _item(mon, "jobs.scheduler")["state"] == "critical"
+
+
+def test_5721_overall_state_for_healthz_treats_all_off_as_ok_and_worst_takes_a_generator():
+    assert obs_health.worst(s for s in ("off", "off")) == "off"
+
+
+def test_5721_healthz_overall_is_ok_when_every_item_is_off(mon):
+    with mon._lock:
+        mon._items = {"alerting.channels": {"state": "off"}}
+    assert mon.overall_state() == "ok"
+
+
 # ---- 5.72.1 (tracker 560 item 1): Off is not OK ------------------------------------------------------
 def test_5721_a_group_whose_only_item_is_off_is_off_and_a_mixed_group_is_ok():
     assert obs_health.worst(["off"]) == "off"

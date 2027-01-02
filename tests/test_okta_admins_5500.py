@@ -365,6 +365,24 @@ def test_5721_unknown_user_gets_one_row_per_role(db):
         ("Help Desk administrator", "2026-06-03T00:00:00.000Z"), ("Read-only administrator", "2026-05-03T00:00:00.000Z")}
 
 
+def test_5721_a_removed_persons_custom_role_matches_a_revoke_that_names_the_custom_role(db):
+    cr = {"00u2": [_role("ra9", "Custom", "CUSTOM", "2026-03-01T00:00:00.000Z") | {"role": "cr1", "resource-set": "rs1"}]}
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant("rv9", "2026-10-01T12:00:00.000Z", "00u2", "Auditor", kind="revoke")], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u2"], roles=cr), captured_at="2026-10-01T00:00:00.000Z")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u1"]), captured_at="2026-10-02T00:00:00.000Z")
+    removed = [x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "removed"]
+    assert removed and removed[0]["last_revoke_event"]["role"] == "Auditor"
+
+
+def test_5721_the_unknown_tile_counts_people_not_rows(db):
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant("e1", "2026-05-01T00:00:00.000Z", "00uNEW", "Help Desk administrator"),
+        _grant("e2", "2026-05-03T00:00:00.000Z", "00uNEW", "Read-only administrator")], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u1"]), captured_at="2026-07-01T00:00:00.000Z")
+    assert oa.build_okta_admins_report(ENV)["summary"]["unknown"] == 1
+
+
 def test_revoke_events_in_the_archive_are_overlaid(db):
     audit_store._insert_rows(audit_store._get_connection(), ENV, [audit_store._normalize_live_event({
         "uuid": "rv1", "eventType": "user.account.privilege.revoke", "published": "2026-10-01T12:00:00.000Z",

@@ -520,7 +520,9 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
     meta = snap.get("meta") or {}
     previous = _previous_ok_snapshot(environment_id, snap)
     prev_users = {}
+    prev_cr = {}
     if previous:
+        prev_cr = {i["object"].get("id"): i["object"] for i in previous["items"] if isinstance(i["object"], dict) and i["object"].get("kind") == "custom_role"}
         prev_users = {i["key"]: i["object"] for i in previous["items"] if i["key"].startswith("user:") and isinstance(i["object"], dict)}
     overlay, overlay_truncated = _privilege_overlay(environment_id, until=snap["captured_at"])
     coverage = audit_store.archive_coverage(environment_id)
@@ -572,7 +574,8 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
             for role in pu.get("roles") or [{}]:
                 # a revoke counts for this assignment when it names this role, or names none (Okta words "all of the user's admin privilege
                 # revoked" with no role) and happened after the previous capture
-                keys = _assignment_role_keys(role)
+                prev_custom = prev_cr.get(role.get("custom_role_id")) if role.get("type") == "CUSTOM" else None
+                keys = _assignment_role_keys(role, (prev_custom or {}).get("label"))
                 revokes = [e for e in overlay.get(pu.get("id"), []) if e["type"] == "revoke"
                            and (e["published"] or "") >= previous["captured_at"] and (_role_key(e.get("role")) in keys or not e.get("role"))]
                 rows.append({
@@ -644,7 +647,7 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
         "rows": rows, "custom_roles": custom_roles, "resource_sets": resource_sets,
         "summary": {"admins": len(users), "assignments": sum(len(u.get("roles") or []) for u in users),
                     "removed": sum(1 for r in rows if r["status"] == "removed"),
-                    "unknown": sum(1 for r in rows if r["status"] == "unknown"),
+                    "unknown": len({r["okta_user_id"] for r in rows if r["status"] == "unknown"}),    # people, not rows (one row per role since 5.72.1)
                     "time_bound": sum(1 for r in rows if r["time_bound"]), "by_role": role_counts,
                     "sod_overlaps": len(sod["overlaps"])},
         "separation_of_duties": sod, "notes": notes,
