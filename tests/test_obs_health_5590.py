@@ -275,6 +275,43 @@ def test_5721_healthz_overall_is_ok_when_every_item_is_off(mon):
     assert mon.overall_state() == "ok"
 
 
+def test_5721_a_short_interval_job_is_not_late_after_a_wall_clock_jump(mon):
+    """Tracker 555: jobs.scheduled_refresh warned beside the scheduler after the resume. A job's age is the smaller of its wall and monotonic ages."""
+    mon.start_up()
+    mon._mono = Clock(5_000.0)
+    mon.note_job("scheduled_refresh", "ok", ms=1000, interval_s=3600)
+    mon.tick(mon.clock_obj.advance(60)); mon._mono.advance(60)
+    assert _item(mon, "jobs.scheduled_refresh")["state"] == "ok"
+    mon.clock_obj.advance(11 * 3600 + 19 * 60); mon._mono.advance(1)          # the resume
+    mon.tick(mon.clock_obj.t)
+    it = _item(mon, "jobs.scheduled_refresh")
+    assert it["state"] == "ok" and "late" not in it["reading"]
+
+
+def test_5721_a_job_that_really_was_missed_is_still_late_and_so_after_a_jump(mon):
+    mon.start_up()
+    mon._mono = Clock(5_000.0)
+    mon.note_job("scheduled_refresh", "ok", ms=1000, interval_s=3600)
+    mon.clock_obj.advance(3 * 3600); mon._mono.advance(3 * 3600)               # both clocks: missed twice over
+    mon.tick(mon.clock_obj.t)
+    assert "late" in _item(mon, "jobs.scheduled_refresh")["reading"]
+    mon.clock_obj.advance(-5 * 3600); mon._mono.advance(60)                    # a step back must not hide it
+    mon.tick(mon.clock_obj.t)
+    assert "late" in _item(mon, "jobs.scheduled_refresh")["reading"]
+
+
+def test_5721_a_job_that_never_ran_is_not_late_after_a_jump_and_is_late_when_really_overdue(mon):
+    mon.register_expected_job("scheduled_refresh", 3600) if hasattr(mon, "register_expected_job") else mon._expected_jobs.update({"scheduled_refresh": 3600})
+    mon._mono = Clock(5_000.0)
+    mon.start_up()
+    mon.clock_obj.advance(11 * 3600); mon._mono.advance(10)
+    mon.tick(mon.clock_obj.t)
+    assert "late" not in _item(mon, "jobs.scheduled_refresh")["reading"]
+    mon.clock_obj.advance(3 * 3600); mon._mono.advance(3 * 3600)
+    mon.tick(mon.clock_obj.t)
+    assert "late" in _item(mon, "jobs.scheduled_refresh")["reading"]
+
+
 # ---- 5.72.1 (tracker 560 item 1): Off is not OK ------------------------------------------------------
 def test_5721_a_group_whose_only_item_is_off_is_off_and_a_mixed_group_is_ok():
     assert obs_health.worst(["off"]) == "off"
