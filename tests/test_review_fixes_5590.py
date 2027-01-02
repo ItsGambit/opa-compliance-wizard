@@ -559,6 +559,7 @@ def test_the_status_errors_part_needs_a_real_storm_and_clears_when_it_stops(tmp_
 # ---------------------------------------------------------------------------------------------- scheduled jobs that never run
 def test_a_scheduled_job_that_has_not_run_shows_and_turns_late_after_two_intervals(tmp_path, monkeypatch):
     m = _monitor(tmp_path, monkeypatch, lambda now: [])
+    m._mono = lambda: m.now["t"]          # 5.72.1: a job's age in this process is its monotonic age; the fake clock drives both
     m.start_up()
     m.expect_job("scheduled_refresh", 3600)
     m.tick(m.now["t"] + 60)
