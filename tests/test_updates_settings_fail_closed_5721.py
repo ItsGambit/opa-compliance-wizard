@@ -459,3 +459,22 @@ def test_when_the_new_file_cannot_be_written_after_the_rename_the_rule_stays_on(
     data = service.load()
     assert data["settings"]["second_approval"] is True
     assert "missing although the two-person rule was switched on" in data["integrity"]["cause"]
+
+
+def test_turning_the_rule_off_succeeds_when_the_marker_cannot_be_removed(monkeypatch, audits):
+    """5.72.1 review F10: the file is already written with the rule off; a marker that cannot be removed must not turn the save into a 500
+    (the settings-change audit line never got written). A stale marker beside an explicit 'off' file is harmless: the file's own value wins."""
+    import os
+    put(ON_ON_DISK)
+    service.load()
+    marker = service._sentinel_path()
+    real_unlink = os.unlink
+
+    def stuck(path, *a, **k):
+        if str(path) == marker:
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, *a, **k)
+    monkeypatch.setattr(os, "unlink", stuck)
+    assert service.set_settings(second_approval=False) == {"second_approval": [True, False]}
+    monkeypatch.undo()
+    assert service.load()["settings"]["second_approval"] is False

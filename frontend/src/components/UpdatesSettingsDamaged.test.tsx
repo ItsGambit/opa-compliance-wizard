@@ -54,4 +54,13 @@ describe('Updates page with a damaged settings file', () => {
     const save = await screen.findByRole('button', { name: /Save with MFA/ })
     expect((save as HTMLButtonElement).disabled).toBe(true)
   })
+
+  it('shows the notice and one repair button when the first-run prompt is showing (a damaged file loads as the defaults, so the prompt is needed)', async () => {
+    // 5.72.1 review F7: the first-run card had no notice and no Repair button
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ check: { ...DAMAGED.check, prompt_needed: true } }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    expect(await screen.findByText(/can't be trusted: the file is empty/)).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Repair the updates settings file' })).toHaveLength(1)
+    expect(screen.getAllByText(/can't be trusted: the file is empty/)).toHaveLength(1)
+  })
 })
