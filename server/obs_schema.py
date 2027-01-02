@@ -261,7 +261,7 @@ EVENTS = {e.code: e for e in (
     _ev("updater.upgrade_rolled_back", "updater", ("ERROR",), ("outcome",), True, "Upgrade rolled back."),
     _ev("updater.update_available", "updater", ("INFO",), (), True, "An update is available."),
     _ev("updater.settings_damaged", "updater", ("ERROR",), ("reason",), True, "The updates settings file cannot be trusted; the two-person rule is treated as on."),
-    _ev("updater.marker_not_removed", "updater", ("WARNING", "WARN"), ("reason",), True, "The two-person marker file could not be removed; the settings were saved."),
+    _ev("updater.marker_not_removed", "updater", ("WARN",), ("reason",), True, "The two-person marker file could not be removed; the settings were saved."),
     # alerts
     _ev("alerts.opened", "alerts", ("INFO", "WARN"), (), True, "Alert opened."),
     _ev("alerts.resolved", "alerts", ("INFO",), (), True, "Alert resolved."),
