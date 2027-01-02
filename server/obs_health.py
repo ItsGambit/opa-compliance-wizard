@@ -1018,12 +1018,11 @@ class HealthMonitor(object):
         return out
 
     def _job_age(self, wall_then, mono_then, now):
-        """5.72.1 (tracker 555): an age in this process is the smaller of the wall and the monotonic age, so a VM resume or a time step
-        cannot make a job look late. With no monotonic reading (a run before the last restart) the wall clock decides."""
-        age = now - wall_then
+        """5.72.1 (tracker 555): an age in this process is the monotonic age, so a VM resume or a time step (forward or back) can neither
+        make a job look late nor hide one that was missed. With no monotonic reading (a run before the last restart) the wall clock decides."""
         if mono_then is None:
-            return age
-        return min(max(0.0, age), max(0.0, self._mono() - mono_then))
+            return now - wall_then
+        return max(0.0, self._mono() - mono_then)
 
     def _eval_jobs(self, now):
         with self._lock:
