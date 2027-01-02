@@ -7867,20 +7867,26 @@ def _make_storage_state():
     return state
 
 
+_SETTINGS_CHECK_FAILED = set()
+
+
 def _updates_settings_row():
     """The Critical System health row for an updates settings file that cannot be trusted, or for a check that could not run; None when the file is fine.
     A check that fails is a Critical row too (5.72.1 review M-1: it used to log an error and add no row, so nothing alerted)."""
     try:
         dmg = update_service.load().get("integrity")
+        _SETTINGS_CHECK_FAILED.clear()                       # the check ran: a later failure is logged again
         if dmg:
             return {"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
                     "reading": "The updates settings file can't be trusted: %s. The two-person rule stays on. New upgrade requests are refused, a schedule set earlier will not start, and no update check runs." % dmg["cause"],
                     "what_to_do": "Choose Repair the updates settings file in Settings > Updates. The damaged file is kept beside it, the two-person rule is on, and the other updates settings go back to their defaults. Or restore update_check.json from a backup."}
     except Exception as exc:  # noqa: BLE001
-        engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
+        if type(exc).__name__ not in _SETTINGS_CHECK_FAILED:      # once per kind of failure, not at every health pass (5.72.1 review)
+            _SETTINGS_CHECK_FAILED.add(type(exc).__name__)
+            engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
         return {"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
                 "reading": "The updates settings file could not be checked, so this page can't say whether it is damaged.",
-                "what_to_do": "Read the application log for the cause (the line named updater.settings_damaged). If the file is damaged, restore update_check.json from a backup."}
+                "what_to_do": "Read the application log for the line \"The updates settings file could not be checked\", which names the cause. If the file is damaged, restore update_check.json from a backup."}
     return None
 
 

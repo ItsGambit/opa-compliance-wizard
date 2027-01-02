@@ -374,7 +374,8 @@ def test_when_the_settings_check_itself_fails_the_health_row_is_critical_not_mis
     row = serve._updates_settings_row()
     assert row["key"] == "storage.updates_settings" and row["state"] == "critical"
     assert "could not be checked" in row["reading"] and "Repair" not in row["reading"] and row["what_to_do"]
-    assert "stays on" not in row["reading"]          # nothing here proves the rule's state, so the row does not claim it
+    import re
+    assert not re.search(r"rule.*\b(on|off)\b", row["reading"] + row["what_to_do"])          # nothing here proves the rule's state, so the row does not claim it
     assert "(" not in row["reading"] and "RuntimeError" not in row["reading"]
 
 
@@ -399,6 +400,12 @@ def test_the_registered_storage_provider_adds_the_settings_row_even_when_the_che
     def boom():
         raise RuntimeError("unexpected")
     monkeypatch.setattr(serve.update_service, "load", boom)
+    logged = []
+    monkeypatch.setattr(serve.engine, "log_event", lambda *a, **k: logged.append(a))
+    serve._SETTINGS_CHECK_FAILED.clear()
     rows = {r["key"]: r for r in provider()}
+    provider()
+    provider()
+    assert len([1 for a in logged if "could not be checked" in a[3]]) == 1          # one line per kind of failure, not one per pass
     assert rows["storage.updates_settings"]["state"] == "critical" and "could not be checked" in rows["storage.updates_settings"]["reading"]
-    assert "application log" in rows["storage.updates_settings"]["what_to_do"] and "Settings > Updates" not in rows["storage.updates_settings"]["what_to_do"]
+    assert "application log" in rows["storage.updates_settings"]["what_to_do"] and "updater.settings_damaged" not in rows["storage.updates_settings"]["what_to_do"] and "Settings > Updates" not in rows["storage.updates_settings"]["what_to_do"]
