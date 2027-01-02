@@ -409,3 +409,53 @@ def test_the_registered_storage_provider_adds_the_settings_row_even_when_the_che
     assert len([1 for a in logged if "could not be checked" in a[3]]) == 1          # one line per kind of failure, not one per pass
     assert rows["storage.updates_settings"]["state"] == "critical" and "could not be checked" in rows["storage.updates_settings"]["reading"]
     assert "application log" in rows["storage.updates_settings"]["what_to_do"] and "updater.settings_damaged" not in rows["storage.updates_settings"]["what_to_do"] and "Settings > Updates" not in rows["storage.updates_settings"]["what_to_do"]
+
+
+def _door(name):
+    """Both repair doors: the repair request and the older switch-on recovery in set_settings."""
+    if name == "repair":
+        return lambda: service.apply_settings_request({"repair_settings": True}, "5.72.1", lambda a, d: None)
+    return lambda: service.set_settings(second_approval=True)
+
+
+@pytest.mark.parametrize("door", ["repair", "set_settings"])
+def test_when_the_marker_cannot_be_written_the_damaged_file_is_not_moved_and_the_rule_stays_on(door, monkeypatch, audits):
+    """5.72.1 review F1: the marker goes down BEFORE the file is renamed. If it cannot, nothing is renamed: renaming first left no file and
+    no marker, which reads as 'never had the rule on' and switched the rule off (most of all for damage that predates the marker)."""
+    import glob
+    import os
+    put(DAMAGED["truncated"])
+    if os.path.exists(service._sentinel_path()):
+        os.unlink(service._sentinel_path())              # damage that predates 5.72.1: there is no marker yet
+    before = open(service.state_path(), "rb").read()
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(service, "_write_sentinel", full)
+    if door == "repair":
+        code, body = _door(door)()
+        assert code == 409 and body["reason"] == "repair_failed" and "Nothing was changed" in body["error"]
+    else:
+        with pytest.raises(service.SettingsDamaged):
+            _door(door)()
+    assert open(service.state_path(), "rb").read() == before and not glob.glob(service.state_path() + ".damaged-*")
+    monkeypatch.undo()
+    data = service.load()
+    assert data["settings"]["second_approval"] is True and data["integrity"]["cause"]
+
+
+@pytest.mark.parametrize("door", ["repair", "set_settings"])
+def test_when_the_new_file_cannot_be_written_after_the_rename_the_rule_stays_on(door, monkeypatch, audits):
+    import os
+    put(DAMAGED["truncated"])
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(service._engine(), "_atomic_write_json", full)
+    with pytest.raises(OSError):
+        _door(door)()
+    assert not os.path.exists(service.state_path()) and os.path.exists(service._sentinel_path())
+    monkeypatch.undo()
+    data = service.load()
+    assert data["settings"]["second_approval"] is True
+    assert "missing although the two-person rule was switched on" in data["integrity"]["cause"]
