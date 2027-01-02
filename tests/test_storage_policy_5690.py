@@ -900,6 +900,9 @@ def test_5721_a_wall_clock_jump_starts_a_new_check_at_once(world):
     st._mono = mono
     st._clock_ref = (world.clock.t, mono.t)                   # what the loop takes at its start
     st.record(reading("encrypted", clock=world.clock))
+    world.clock.t += 3 * 3600                                  # the reading is three hours old, as the last check was
+    mono.t += 3 * 3600
+    st._poll_clock()
     started = []
     st.check_now = lambda wait=False: started.append(world.clock.t) or True
     world.clock.t += 11 * 3600 + 19 * 60                       # the VM was saved and resumed
