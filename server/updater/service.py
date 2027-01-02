@@ -509,10 +509,16 @@ def save(data):
 def _set_aside():
     """Break-glass: the damaged file is RENAMED beside itself (named by the time, never overwriting an earlier one), so an unreadable
     original is kept as it is and only needs write access to the folder. Returns the new base name, or None when there was no file.
-    Raises SettingsDamaged when the file is there and cannot be moved: nothing is written over it."""
+    Raises SettingsDamaged when the marker cannot be written first or the file cannot be moved: nothing is moved or written over it."""
     path = state_path()
     if not os.path.lexists(path):
         return None
+    try:
+        # The marker goes down BEFORE the rename: with no file and no marker the rule reads as "never turned on" (5.72.1 review F1). If the
+        # marker cannot be written, nothing is moved and the damaged file keeps the rule on.
+        _write_sentinel()
+    except OSError as exc:
+        raise SettingsDamaged("the two-person marker could not be written: %s" % (os.strerror(exc.errno) if exc.errno else type(exc).__name__))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     for n in range(100):
         target = "%s.damaged-%s%s" % (path, stamp, "" if n == 0 else "-%d" % n)
