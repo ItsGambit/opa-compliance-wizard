@@ -431,15 +431,15 @@ def test_when_the_marker_cannot_be_written_the_damaged_file_is_not_moved_and_the
 
     def full(*a, **k):
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(service, "_write_sentinel", full)
-    if door == "repair":
-        code, body = _door(door)()
-        assert code == 409 and body["reason"] == "repair_failed" and "Nothing was changed" in body["error"]
-    else:
-        with pytest.raises(service.SettingsDamaged):
-            _door(door)()
+    with monkeypatch.context() as m:
+        m.setattr(service, "_write_sentinel", full)
+        if door == "repair":
+            code, body = _door(door)()
+            assert code == 409 and body["reason"] == "repair_failed" and "Nothing was changed" in body["error"]
+        else:
+            with pytest.raises(service.SettingsDamaged):
+                _door(door)()
     assert open(service.state_path(), "rb").read() == before and not glob.glob(service.state_path() + ".damaged-*")
-    monkeypatch.undo()
     data = service.load()
     assert data["settings"]["second_approval"] is True and data["integrity"]["cause"]
 
@@ -451,11 +451,11 @@ def test_when_the_new_file_cannot_be_written_after_the_rename_the_rule_stays_on(
 
     def full(*a, **k):
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(service._engine(), "_atomic_write_json", full)
-    with pytest.raises(OSError):
-        _door(door)()
+    with monkeypatch.context() as m:
+        m.setattr(service._engine(), "_atomic_write_json", full)
+        with pytest.raises(OSError):
+            _door(door)()
     assert not os.path.exists(service.state_path()) and os.path.exists(service._sentinel_path())
-    monkeypatch.undo()
     data = service.load()
     assert data["settings"]["second_approval"] is True
     assert "missing although the two-person rule was switched on" in data["integrity"]["cause"]
@@ -474,7 +474,7 @@ def test_turning_the_rule_off_succeeds_when_the_marker_cannot_be_removed(monkeyp
         if str(path) == marker:
             raise PermissionError(13, "Permission denied")
         return real_unlink(path, *a, **k)
-    monkeypatch.setattr(os, "unlink", stuck)
-    assert service.set_settings(second_approval=False) == {"second_approval": [True, False]}
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        m.setattr(os, "unlink", stuck)
+        assert service.set_settings(second_approval=False) == {"second_approval": [True, False]}
     assert service.load()["settings"]["second_approval"] is False

@@ -118,7 +118,7 @@ OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 # install-time copy leaves them out; both matter only to a migration or a fresh install, and no operator is needed for an existing server.
 # (read by tools/release.py, not by this script)
 # shellcheck disable=SC2034
-OCW_INSTALL_SH_NO_OPERATOR_ACTION="c7ac8117b89599b33a111e775e861112ce4046f883f21fd9e8f68a28408da1ab"
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="f2de33ef87ee459b60a178cebced86b3796c9c2877ad0a16f93f8f86354e609a"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
