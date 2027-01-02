@@ -365,6 +365,36 @@ def test_5721_unknown_user_gets_one_row_per_role(db):
         ("Help Desk administrator", "2026-06-03T00:00:00.000Z"), ("Read-only administrator", "2026-05-03T00:00:00.000Z")}
 
 
+def _grant_targets(uuid, when, user, targets):
+    return audit_store._normalize_live_event({
+        "uuid": uuid, "eventType": "user.account.privilege.grant", "published": when,
+        "actor": {"alternateId": "boss@example.com"}, "outcome": {"result": "SUCCESS"}, "target": [{"id": user, "type": "User"}] + targets})
+
+
+def test_5721_the_role_of_an_event_is_read_the_way_the_privilege_grants_report_reads_it(db):
+    """One extraction for both screens (audit_store._grant_role_target): ROLE, else ROLE_ASSIGNED, and Okta's placeholder 'unknown' is no name."""
+    roles = {"00u2": [_role("ra1", "Help Desk administrator", "HELP_DESK_ADMIN", "2026-02-01T00:00:03.000Z"),
+                      _role("ra2", "Read-only administrator", "READ_ONLY_ADMIN", "2026-10-11T09:00:02.000Z")]}
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant_targets("t1", "2026-02-01T00:00:00.000Z", "00u2", [{"id": "x", "type": "ROLE_ASSIGNED", "displayName": "Help Desk administrator"}]),
+        _grant_targets("t2", "2026-10-11T09:00:00.000Z", "00u2", [{"id": "x", "type": "ROLE", "displayName": "unknown"},
+                                                                  {"id": "y", "type": "ROLE_ASSIGNED", "displayName": "Read-only administrator"}]),
+    ], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u2"], roles=roles), captured_at="2026-12-20T00:00:00.000Z")
+    rows = {x["role_assignment_id"]: x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "active"}
+    assert rows["ra1"]["last_grant_event"]["published"] == "2026-02-01T00:00:00.000Z"        # ROLE_ASSIGNED names the role
+    assert rows["ra2"]["last_grant_event"]["published"] == "2026-10-11T09:00:00.000Z"        # a ROLE named 'unknown' is skipped for ROLE_ASSIGNED
+
+
+def test_5721_an_event_whose_only_role_name_is_unknown_is_never_cited(db):
+    roles = {"00u2": [_role("ra1", "Help Desk administrator", "HELP_DESK_ADMIN", "2026-02-01T00:00:03.000Z")]}
+    audit_store._insert_rows(audit_store._get_connection(), ENV, [
+        _grant_targets("u1", "2026-02-01T00:00:00.000Z", "00u2", [{"id": "x", "type": "ROLE", "displayName": "unknown"}])], "all")
+    oa.capture_and_store(ENV, FakeOkta(users=["00u2"], roles=roles), captured_at="2026-12-20T00:00:00.000Z")
+    row = next(x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "active")
+    assert row["last_grant_event"] is None and row["granted_evidence"] == "none_in_archive"
+
+
 def test_5721_a_removed_persons_custom_role_matches_a_revoke_that_names_the_custom_role(db):
     cr = {"00u2": [_role("ra9", "Custom", "CUSTOM", "2026-03-01T00:00:00.000Z") | {"role": "cr1", "resource-set": "rs1"}]}
     audit_store._insert_rows(audit_store._get_connection(), ENV, [
