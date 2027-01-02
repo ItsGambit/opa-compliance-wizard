@@ -7879,8 +7879,8 @@ def _updates_settings_row():
     except Exception as exc:  # noqa: BLE001
         engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
         return {"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
-                "reading": "The updates settings file could not be checked, so this page can't say whether it is damaged. The two-person rule stays on.",
-                "what_to_do": "Open Settings > Updates to see whether the file is reported as damaged, and read the application log for the cause. Restore update_check.json from a backup if it is."}
+                "reading": "The updates settings file could not be checked, so this page can't say whether it is damaged.",
+                "what_to_do": "Read the application log for the cause (the line named updater.settings_damaged). If the file is damaged, restore update_check.json from a backup."}
     return None
 
 

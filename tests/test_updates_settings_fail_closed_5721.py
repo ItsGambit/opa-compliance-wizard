@@ -374,4 +374,31 @@ def test_when_the_settings_check_itself_fails_the_health_row_is_critical_not_mis
     row = serve._updates_settings_row()
     assert row["key"] == "storage.updates_settings" and row["state"] == "critical"
     assert "could not be checked" in row["reading"] and "Repair" not in row["reading"] and row["what_to_do"]
+    assert "stays on" not in row["reading"]          # nothing here proves the rule's state, so the row does not claim it
     assert "(" not in row["reading"] and "RuntimeError" not in row["reading"]
+
+
+def test_the_registered_storage_provider_adds_the_settings_row_even_when_the_check_fails(monkeypatch):
+    """Review 5.72.1: the row helper was tested alone; this goes through the provider the monitor calls, so the wiring cannot be lost unseen."""
+    import types
+    from server import serve
+    captured = {}
+    monkeypatch.setattr(serve.storage_status, "install", lambda state: state)
+    monkeypatch.setattr(serve.storage_status, "health_items", lambda state: [])
+    monkeypatch.setattr(serve, "_backups", lambda: types.SimpleNamespace(health_items=lambda ready=None: []))
+    monkeypatch.setattr(serve.obs_health, "read_updater_ready", lambda: None)
+    monkeypatch.setattr(serve.obs_health, "get", lambda: types.SimpleNamespace(register_provider=lambda name, fn: captured.update({name: fn}), refresh=lambda *a: None))
+    serve._make_storage_state()
+    provider = captured["storage"]
+    put(DAMAGED["nested"])
+    rows = {r["key"]: r for r in provider()}
+    assert rows["storage.updates_settings"]["state"] == "critical" and "nested too deeply" in rows["storage.updates_settings"]["reading"]
+    put(OFF_ON_DISK)
+    assert "storage.updates_settings" not in {r["key"] for r in provider()}
+
+    def boom():
+        raise RuntimeError("unexpected")
+    monkeypatch.setattr(serve.update_service, "load", boom)
+    rows = {r["key"]: r for r in provider()}
+    assert rows["storage.updates_settings"]["state"] == "critical" and "could not be checked" in rows["storage.updates_settings"]["reading"]
+    assert "application log" in rows["storage.updates_settings"]["what_to_do"] and "Settings > Updates" not in rows["storage.updates_settings"]["what_to_do"]
