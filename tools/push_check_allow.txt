@@ -375,6 +375,10 @@ hex-token | server/install.sh | d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2
 hex-token | tools/push_check_allow.txt | d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2ed6d165f3a90c3ad | the allow file lists the pinned public check value it allows (history scan)
 hex-token | server/install.sh | b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6 | pinned public check value for the installer's no-operator switch (restated in the P4 round)
 hex-token | tools/push_check_allow.txt | b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6 | the allow file lists the pinned public check value it allows (history scan)
+hex-token | server/install.sh | c7ac8117b89599b33a111e775e861112ce4046f883f21fd9e8f68a28408da1ab | pinned public check value for the installer's no-operator switch (an intermediate commit of the 5.72.1 round)
+hex-token | tools/push_check_allow.txt | c7ac8117b89599b33a111e775e861112ce4046f883f21fd9e8f68a28408da1ab | the allow file lists the pinned public check value it allows (history scan)
+hex-token | server/install.sh | f2de33ef87ee459b60a178cebced86b3796c9c2877ad0a16f93f8f86354e609a | pinned public check value for the installer's no-operator switch (5.72.1)
+hex-token | tools/push_check_allow.txt | f2de33ef87ee459b60a178cebced86b3796c9c2877ad0a16f93f8f86354e609a | the allow file lists the pinned public check value it allows (history scan)
 # Built website pages (website/dist), as the release check's site scan sees them: paths are relative to the built site. Each value is public or made up.
 owner-domain config #1 | index.html | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
 owner-domain config #1 | */index.html | ocw\.ruchir\.pw | the project's public website address, in its own built pages (built site)
