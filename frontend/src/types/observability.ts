@@ -440,6 +440,7 @@ export const LOG_EVENTS = [
   "scheduler.stalled",
   "selfcheck.alert_thread_stopped",
   "selfcheck.changed",
+  "selfcheck.clock_jump",
   "selfcheck.heartbeat",
   "selfcheck.job_declare_failed",
   "selfcheck.job_note_failed",

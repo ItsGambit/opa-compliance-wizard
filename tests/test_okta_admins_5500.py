@@ -372,8 +372,10 @@ def test_revoke_events_in_the_archive_are_overlaid(db):
         "target": [{"id": "00u2", "type": "User"}, {"id": "r", "type": "ROLE", "displayName": "Help Desk administrator"}]})], "all")
     oa.capture_and_store(ENV, FakeOkta(), captured_at="2026-10-01T00:00:00.000Z")
     oa.capture_and_store(ENV, FakeOkta(users=["00u1"]), captured_at="2026-10-02T00:00:00.000Z")
-    removed = next(x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "removed")
-    assert removed["last_revoke_event"]["type"] == "revoke"
+    removed_rows = [x for x in oa.build_okta_admins_report(ENV)["rows"] if x["status"] == "removed"]
+    by_role = {x["role_type"]: x for x in removed_rows}
+    assert by_role["HELP_DESK_ADMIN"]["last_revoke_event"]["type"] == "revoke"
+    assert by_role["CUSTOM"]["last_revoke_event"] is None          # 5.72.1: the revoke names the Help Desk role only, so the other assignment does not cite it
 
 
 def test_hostile_privilege_events_do_not_break_the_overlay(db):
