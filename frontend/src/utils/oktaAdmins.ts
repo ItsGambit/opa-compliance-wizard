@@ -41,7 +41,7 @@ export function evidenceText(row: OktaAdminRow): string {
   if (row.last_revoke_event) return `Revoked ${formatDateTime(row.last_revoke_event.published)}${row.last_revoke_event.by ? ` by ${row.last_revoke_event.by}` : ''}`
   if (row.granted_evidence === 'predates_archive') return 'Before the archive began'
   if (row.granted_evidence === 'event') return 'Privilege event in the archive'
-  return 'No privilege event in the archive'
+  return 'No matching event in the archive'
 }
 
 export function statusText(row: OktaAdminRow): string {

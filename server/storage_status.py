@@ -39,6 +39,7 @@ FUTURE_SLACK_S = 300                # a reading dated further ahead than this (t
 STALE_S = 24 * 3600                 # a check that could not finish keeps the last definite answer this long
 RECHECK_S = 6 * 3600
 ACK_POLL_S = 60                     # how often the installer's answer file is looked for (it is written when the installer finishes, after the service has started)
+CLOCK_JUMP_S = 60                   # the wall clock moved this much more (or less) than the monotonic clock: the clock jumped
 CACHE_START_S = 60                  # right after start, the previous reading stands in for at most this long
 BLOCKED_AUDIT_EVERY_S = 3600
 ACK_KEEP = 300
@@ -120,6 +121,8 @@ class StorageState(object):
         self._write_json = write_json or _default_write
         self._lock = threading.RLock()
         self._started = clock()
+        self._mono = time.monotonic           # tests replace it
+        self._clock_ref = (clock(), self._mono())   # the wall and monotonic readings at the last look for a clock jump
         self._app = None                    # the last reading of this process's own check (a dict from ocw_storage.check)
         self._last_definite = None
         self.on_change = None
@@ -717,9 +720,27 @@ class StorageState(object):
             self._ack_stamp = stamp
         return outcome == "recorded"
 
+    def _poll_clock(self):
+        """5.72.1 (tracker 555, 558): the re-check waits on a monotonic 6-hour timer, but a reading's age is taken on the wall clock. After a VM resume
+        (or a time change) the wall clock moves and the monotonic one does not, so the reading looked over 12 hours old for hours ("Can't tell. No
+        check has finished for over 12 hours") before the next check was due. When the two clocks disagree by more than CLOCK_JUMP_S since the last
+        look, a check starts now. Returns True when it did. Never raises."""
+        try:
+            wall, mono = self.clock(), self._mono()
+            wall0, mono0 = self._clock_ref
+            self._clock_ref = (wall, mono)
+            if abs((wall - wall0) - (mono - mono0)) > CLOCK_JUMP_S:
+                self.check_now()
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
     def _loop(self):
         next_check = time.monotonic() + RECHECK_S
         while not self._stop.wait(ACK_POLL_S):
+            if self._poll_clock():
+                next_check = time.monotonic() + RECHECK_S
             self._poll_acknowledgement()
             if time.monotonic() >= next_check:
                 next_check = time.monotonic() + RECHECK_S

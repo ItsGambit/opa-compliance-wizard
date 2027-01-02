@@ -149,10 +149,16 @@ function NeedsAttention({ health }: { health: SystemHealth }) {
   )
 }
 
-/** "Worth checking" (5.69.0): items OCW cannot see into (Unknown) that have something to do. Not amber and not counted as a warning: nothing is wrong that OCW has found,
+/** Items that belong under "Worth checking": Unknown items with something to do (5.69.0) and, since 5.72.1, Off items that name a set-up step
+ * (no alert channel, no backup set up), so a feature nobody turned on is never only a quiet row inside a collapsed group. */
+function worthCheckingRows(health: SystemHealth) {
+  return (health.sections ?? []).flatMap(s => (s.items ?? []).filter(i => (i.state === 'unknown' || i.state === 'off') && i.what_to_do).map(i => ({ section: s.label, item: i })))
+}
+
+/** "Worth checking" (5.69.0): items OCW cannot see into (Unknown), and items that are Off with a set-up step. Not amber and not counted as a warning: nothing is wrong that OCW has found,
  * but it is a question the operator may want answered, and it must not be lost now that Unknown does not appear in "Needs attention". */
 function WorthChecking({ health }: { health: SystemHealth }) {
-  const rows = (health.sections ?? []).flatMap(s => (s.items ?? []).filter(i => i.state === 'unknown' && i.what_to_do).map(i => ({ section: s.label, item: i })))
+  const rows = worthCheckingRows(health)
   if (rows.length === 0) return null
   return (
     <section aria-labelledby="health-worth-checking" data-testid="health-worth-checking" className="card flex flex-col gap-2 p-4">
@@ -191,7 +197,8 @@ export function HealthPage() {
     onError: (e: Error) => toast({ title: 'Could not start the check', description: e.message, variant: 'error' }),
   })
   const counts = health ? { w: health.warning_count ?? 0, c: health.critical_count ?? 0 } : null
-  const sentence = !health ? '' : health.overall === 'ok' ? 'Everything that was checked is within its limits.'
+  const notSetUp = health ? (health.sections ?? []).flatMap(s => s.items ?? []).filter(i => i.state === 'off' && i.what_to_do).length : 0
+  const sentence = !health ? '' : health.overall === 'ok' ? `Everything that was checked is within its limits.${notSetUp ? ` ${notSetUp} ${notSetUp === 1 ? 'item is' : 'items are'} not set up. ${notSetUp === 1 ? 'It is' : 'They are'} listed under Worth checking.` : ''}`
     : health.overall === 'off' ? 'Nothing to report yet.'
       : counts && (counts.c || counts.w) ? `${counts.c ? `${counts.c} critical` : ''}${counts.c && counts.w ? ' and ' : ''}${counts.w ? `${counts.w} ${counts.w === 1 ? 'warning' : 'warnings'}` : ''} below.`
         : 'Some items could not be checked. The reason is given on each.'

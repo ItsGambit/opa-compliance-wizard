@@ -34,6 +34,7 @@ STARTUP_BUDGET_S = 5.0
 MINUTE_S = 60
 QUARTER_S = 15 * 60
 LOOP_WAIT_S = 5.0
+CLOCK_JUMP_S = 60                          # wall clock and monotonic clock differ by more than this: the clock jumped (a suspend and resume, a time change)
 SELFCHECK_STALE_S = 180                     # the self-check thread's loop is older than this: Critical, and /healthz?strict=1 answers 503 (design H5)
 ALERTS_STALE_S = 300                        # the alert thread's loop is older than this: Critical, and the last-resort send (A24)
 STRICT_BACKUP_PREFIX = "backup_result|"     # an open alert whose key starts so turns /healthz?strict=1 red (design SW-M10)
@@ -112,6 +113,8 @@ def _about_hours(h):
 
 
 def worst(states):
+    """The worst state of a group. "off" (a feature nobody set up) never hides behind OK: a group whose every item is off is off,
+    a group with at least one on-item takes that item's state (5.72.1; it returned "ok" for an all-off group before)."""
     best = "ok"
     seen = False
     for s in states:
@@ -120,7 +123,9 @@ def worst(states):
         seen = True
         if RANK[s] > RANK[best]:
             best = s
-    return best if seen else "ok"
+    if seen:
+        return best
+    return "off" if any(s == "off" for s in states) else "ok"
 
 
 # An error storm: this many unexpected errors from this many different routes within this many seconds (the same window as the
@@ -232,6 +237,8 @@ class HealthMonitor(object):
 
         self._errors = collections.deque(maxlen=2000)       # (t, kind, resource, route)
         self._sched_tick = None
+        self._sched_mono = None                              # the monotonic reading taken with the last tick (None: none in this process)
+        self._sched_jump_logged = None                       # the tick stamp for which the clock-jump line was already written
         self._jobs = {}                                      # job -> dict
         self._mono = time.monotonic                          # thread stamps use the monotonic clock (tests replace it)
         self._stamps = {}                                    # thread name -> monotonic time of its last loop
@@ -354,6 +361,7 @@ class HealthMonitor(object):
     # ---------------------------------------------------------------------------------- hooks
     def note_scheduler_tick(self, now=None):
         self._sched_tick = self.clock() if now is None else now
+        self._sched_mono = self._mono()
 
     def note_unexpected_error(self, kind="bug", resource=False, now=None, route=None):
         self._errors.append((self.clock() if now is None else now, kind, bool(resource), str(route or "")[:120]))
@@ -940,7 +948,18 @@ class HealthMonitor(object):
                 self._set("jobs.scheduler", "Scheduler", "jobs", "unknown", copy.HEALTH_NEVER_CHECKED, now=now,
                           reason="It has not had its first run yet.")
             return
-        age = now - self._sched_tick
+        # 5.72.1 (tracker 555): the loop waits on a monotonic timer, so its age is measured on the monotonic clock while the process
+        # lives. A VM resume or a clock step moves the wall clock only; counting that as "the scheduler stopped" raised a false Critical
+        # and a 503 on strict /healthz. A real stall moves both clocks, so the smaller age is the honest one. With no monotonic reading
+        # (a tick taken by an older call, or none yet in this process, as right after a restart) the wall clock decides, as before.
+        wall_age = now - self._sched_tick
+        age = wall_age
+        if self._sched_mono is not None:
+            mono_age = max(0.0, self._mono() - self._sched_mono)
+            age = min(max(0.0, wall_age), mono_age)
+            if abs(wall_age - mono_age) > CLOCK_JUMP_S and self._sched_jump_logged != self._sched_tick:
+                self._sched_jump_logged = self._sched_tick
+                self.emit("INFO", "selfcheck.clock_jump", "The server's clock moved by more than it should have.")
         state = "critical" if age > 3 * poll else "ok"
         self._set("jobs.scheduler", "Scheduler", "jobs", state, "Last ran %s ago" % _duration(age),
                   TODO["scheduler"] if state != "ok" else None, now)

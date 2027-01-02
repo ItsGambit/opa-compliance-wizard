@@ -22,6 +22,7 @@ The Okta role the token needs is named in MISSING_ROLES_MESSAGE; when Okta refus
 read (E0000006 / HTTP 403) the capture records the refusal as a snapshot of status
 "refused" and the report says so plainly instead of showing an empty list."""
 import json
+import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -398,6 +399,59 @@ def separation_of_duties(okta_users, opa_index):
     return {"state": opa_index["state"], "overlaps": overlaps, "checked": len(okta_users)}
 
 
+# 5.72.1 (tracker 560 item 3): a privilege event is matched to an ASSIGNMENT by its role and its date. Okta words a role differently in the event
+# ("Super Organization Administrator", "Read-only administrator") than in the assignment's label, so both sides are reduced to the same key.
+EVIDENCE_WINDOW_S = 2 * 86400     # an event counts for an assignment when it was published within this long of the assignment's creation
+_ROLE_WORDS = {"administrator": "admin", "organization": "org", "readonly": "read only", "only": "only"}
+_ROLE_ALIASES = {"super org admin": "super admin"}
+
+
+def _role_key(name):
+    if not isinstance(name, str):
+        return None
+    words = []
+    for w in re.sub(r"[^a-z0-9]+", " ", name.lower()).split():
+        words.append(_ROLE_WORDS.get(w, w))
+    key = " ".join(words)
+    key = _ROLE_ALIASES.get(key, key)
+    return key or None
+
+
+def _assignment_role_keys(role, custom_label=None):
+    """Every wording an event may use for this assignment's role (the label, the Okta type and, for a custom role, its own label)."""
+    keys = {_role_key(role.get("label")), _role_key(str(role.get("type") or "").replace("_", " "))}
+    if role.get("type") == "CUSTOM":
+        keys = {_role_key(custom_label)}
+    keys.discard(None)
+    return keys
+
+
+def _parse_ts(value):
+    try:
+        return datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _matching_grant(events, role, custom_label=None):
+    """The grant event that made THIS assignment: same role wording, published within EVIDENCE_WINDOW_S of the assignment's creation; the
+    closest one wins. None when nothing matches with confidence (no created date, another role, a much later re-grant): never the nearest other event."""
+    created = _parse_ts(role.get("created"))
+    keys = _assignment_role_keys(role, custom_label)
+    if created is None or not keys:
+        return None
+    best = None
+    for e in events:
+        if e["type"] != "grant" or _role_key(e.get("role")) not in keys:
+            continue
+        t = _parse_ts(e.get("published"))
+        if t is None or abs(t - created) > EVIDENCE_WINDOW_S:
+            continue
+        if best is None or abs(t - created) < best[0]:
+            best = (abs(t - created), e)
+    return best[1] if best else None
+
+
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
@@ -479,13 +533,14 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
         events = overlay.get(u.get("id"), [])
         for role in u.get("roles") or []:
             created = role.get("created")
-            if events:
+            custom = cr_by_id.get(role.get("custom_role_id")) if role.get("type") == "CUSTOM" else None
+            matched = _matching_grant(events, role, (custom or {}).get("label") if custom else None)
+            if matched:
                 evidence = "event"
             elif oldest and created and created < oldest:
                 evidence = "predates_archive"
             else:
                 evidence = "none_in_archive"
-            grant_events = [e for e in events if e["type"] == "grant"]
             custom = cr_by_id.get(role.get("custom_role_id")) if role.get("type") == "CUSTOM" else None
             rset = rs_by_id.get(role.get("resource_set_id")) if role.get("type") == "CUSTOM" else None
             targets = role.get("targets") or {}
@@ -507,7 +562,7 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
                           if role.get("type") in HIGHEST_ROLES else "unscoped"),
                 "time_bound": bool(expiring), "expires": min(expiring) if expiring else None,
                 "granted_evidence": evidence,
-                "last_grant_event": grant_events[0] if grant_events else None,
+                "last_grant_event": matched,
                 "status": "active",
             })
     # removed: present in the previous snapshot, absent now
@@ -515,8 +570,11 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
     for key, pu in prev_users.items():
         if pu.get("id") not in now_ids:
             for role in pu.get("roles") or [{}]:
-                events = overlay.get(pu.get("id"), [])
-                revokes = [e for e in events if e["type"] == "revoke"]
+                # a revoke counts for this assignment when it names this role, or names none (Okta words "all of the user's admin privilege
+                # revoked" with no role) and happened after the previous capture
+                keys = _assignment_role_keys(role)
+                revokes = [e for e in overlay.get(pu.get("id"), []) if e["type"] == "revoke"
+                           and (e["published"] or "") >= previous["captured_at"] and (_role_key(e.get("role")) in keys or not e.get("role"))]
                 rows.append({
                     "okta_user_id": pu.get("id"), "login": pu.get("login"), "email": pu.get("email"),
                     "name": " ".join(p for p in (pu.get("first_name"), pu.get("last_name")) if p) or None,
@@ -524,7 +582,7 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
                     "role_label": role.get("label"), "assignment_type": role.get("assignmentType"), "role_status": role.get("status"),
                     "assigned_at": role.get("created"), "custom_role": None, "custom_role_permissions": None, "resource_set": None,
                     "target_groups": [], "target_apps": [], "scope": None, "time_bound": False, "expires": None,
-                    "granted_evidence": "event" if events else "none_in_archive", "last_grant_event": None,
+                    "granted_evidence": "event" if revokes else "none_in_archive", "last_grant_event": None,
                     "last_revoke_event": revokes[0] if revokes else None,
                     "status": "removed", "removed_between": [previous["captured_at"], snap["captured_at"]],
                 })
@@ -533,17 +591,20 @@ def build_okta_admins_report(environment_id, as_of=None, access_model=None, now=
     for uid, events in overlay.items():
         if uid in known_ever:
             continue
-        latest = events[0]
-        rows.append({
-            "okta_user_id": uid, "login": None, "email": None, "name": None, "user_status": None,
-            "role_assignment_id": None, "role_type": None, "role_label": latest.get("role"),
-            "assignment_type": None, "role_status": None, "assigned_at": None, "custom_role": None,
-            "custom_role_permissions": None, "resource_set": None, "target_groups": [], "target_apps": [], "scope": None,
-            "time_bound": False, "expires": None, "granted_evidence": "event",
-            "last_grant_event": latest if latest["type"] == "grant" else None,
-            "last_revoke_event": latest if latest["type"] == "revoke" else None,
-            "status": "unknown",
-        })
+        latest_by_role = {}
+        for e in events:                                      # newest first: the first of each role is that role's latest event
+            latest_by_role.setdefault(_role_key(e.get("role")), e)
+        for latest in latest_by_role.values():
+            rows.append({
+                "okta_user_id": uid, "login": None, "email": None, "name": None, "user_status": None,
+                "role_assignment_id": None, "role_type": None, "role_label": latest.get("role"),
+                "assignment_type": None, "role_status": None, "assigned_at": None, "custom_role": None,
+                "custom_role_permissions": None, "resource_set": None, "target_groups": [], "target_apps": [], "scope": None,
+                "time_bound": False, "expires": None, "granted_evidence": "event",
+                "last_grant_event": latest if latest["type"] == "grant" else None,
+                "last_revoke_event": latest if latest["type"] == "revoke" else None,
+                "status": "unknown",
+            })
     rows.sort(key=lambda r: ({"active": 0, "removed": 1, "unknown": 2}[r["status"]], (r["login"] or r["okta_user_id"] or "").lower(), r["role_type"] or ""))
     role_counts = {}
     for r in rows:

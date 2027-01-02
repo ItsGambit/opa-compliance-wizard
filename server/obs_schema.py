@@ -299,6 +299,7 @@ EVENTS = {e.code: e for e in (
     _ev("vendor.recovered", "*", ("INFO",), ("vendor", "count"), False, "A vendor API answers again."),
     _ev("job.interrupted", "scheduler", ("WARN",), ("job",), True, "A job was running when the server stopped."),
     _ev("selfcheck.limit_changed", "selfcheck", ("WARN",), (), False, "The open-file limit of the running server changed."),
+    _ev("selfcheck.clock_jump", "selfcheck", ("INFO",), (), False, "The server's clock moved by more than it should have."),
     _ev("audit.write_failed", "archive", ("ERROR",), ("kind",), False, "The audit log could not be written."),
     _ev("audit.lock_unavailable", "archive", ("WARN",), (), False, "The audit log's cross-process lock is unavailable."),
     _ev("lifecycle.bind_failed", "lifecycle", ("ERROR",), (), True, "The server could not take its port."),
