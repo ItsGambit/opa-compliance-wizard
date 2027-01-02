@@ -226,6 +226,7 @@ class HealthMonitor(object):
         self._stop = threading.Event()
         self._thread = None
         self._started = None
+        self._started_mono = None                            # the monotonic reading at start_up (job ages that count from the start)
         self.startup_report = None
         self.degraded_reasons = []       # [{"part": "database", "why": "..."}]
         self._last_minute = 0.0
@@ -409,7 +410,7 @@ class HealthMonitor(object):
         now = self.clock() if now is None else now
         with self._lock:
             j = self._jobs.setdefault(job, {"fails": 0, "interval_s": None, "results": collections.deque(maxlen=5)})
-            j.update(last_at=now, outcome=outcome, ms=ms, rows=rows, reason=reason)
+            j.update(last_at=now, last_mono=self._mono(), outcome=outcome, ms=ms, rows=rows, reason=reason)
             if interval_s:
                 j["interval_s"] = interval_s
             j["fails"] = j["fails"] + 1 if outcome == "failed" else (0 if outcome in ("ok", "partial") else j["fails"])
@@ -507,6 +508,7 @@ class HealthMonitor(object):
         t0 = time.time()
         now = self.clock()
         self._started = now
+        self._started_mono = self._mono()
         checks = []
         self._load_persist()
         prev = self.marker.start(boot if boot is not None else (self.boot_fn() if self.boot_fn else None),
@@ -1015,6 +1017,14 @@ class HealthMonitor(object):
             out.append("backup_result")
         return out
 
+    def _job_age(self, wall_then, mono_then, now):
+        """5.72.1 (tracker 555): an age in this process is the smaller of the wall and the monotonic age, so a VM resume or a time step
+        cannot make a job look late. With no monotonic reading (a run before the last restart) the wall clock decides."""
+        age = now - wall_then
+        if mono_then is None:
+            return age
+        return min(max(0.0, age), max(0.0, self._mono() - mono_then))
+
     def _eval_jobs(self, now):
         with self._lock:
             jobs = {k: dict(v) for k, v in self._jobs.items()}
@@ -1035,17 +1045,20 @@ class HealthMonitor(object):
                           TODO["job"] if late else None, now, logs_filter="component=scheduler")
                 continue
             base = max(self._started or now, self._job_since.get(job) or 0)       # never run: from the later of the start and the schedule turned on
-            late = now - base > 2 * interval and job not in RESULT_ROW_JOBS
+            from_start = (self._started or now) >= (self._job_since.get(job) or 0)
+            never_age = self._job_age(base, self._started_mono if from_start else None, now)
+            late = never_age > 2 * interval and job not in RESULT_ROW_JOBS
             self._set("jobs." + job, label, "jobs", "warning" if late else "ok",
                       "Not run since the server started. It is scheduled about every %s%s" % (_duration(interval), "; a scheduled run is late." if late else "."),
                       TODO["job"] if late else None, now, logs_filter="component=scheduler")
         for job, j in jobs.items():
             label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
-            late = bool(j.get("interval_s")) and now - j["last_at"] > 2 * j["interval_s"] and job not in RESULT_ROW_JOBS
+            age = self._job_age(j["last_at"], j.get("last_mono"), now)
+            late = bool(j.get("interval_s")) and age > 2 * j["interval_s"] and job not in RESULT_ROW_JOBS
             state = "critical" if j["fails"] >= 3 else "warning" if (j["outcome"] in ("failed", "partial") or late) else "ok"
             if job in RESULT_ROW_JOBS:
                 state = "ok"             # the Backups result row owns late and failed, and its alert (5.72.0 P4: the page and the alerts agree)
-            reading = "Last run %s ago, %s" % (_duration(now - j["last_at"]), {"ok": "succeeded", "failed": "failed",
+            reading = "Last run %s ago, %s" % (_duration(age), {"ok": "succeeded", "failed": "failed",
                       "partial": "incomplete", "cancelled": "cancelled", "skipped": "skipped"}.get(j["outcome"], j["outcome"]))
             if j.get("ms"):
                 reading += " in %s" % _duration(j["ms"] / 1000.0)
