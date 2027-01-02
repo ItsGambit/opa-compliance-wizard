@@ -42,6 +42,7 @@ DAMAGED = {
     "rule_number": b'{"settings": {"second_approval": 0}, "state": {}}',
     "rule_null": b'{"settings": {"second_approval": null}, "state": {}}',
     "too_large": b'{"settings": {}, "x": "' + b"a" * (1024 * 1024 + 10) + b'"}',
+    "nested": b"[" * 200000 + b"]" * 200000,           # 400 KB, under the 1 MB cap; json.loads raises RecursionError on it (review M-1)
 }
 
 
@@ -346,3 +347,31 @@ def test_the_refusal_and_health_wording_has_no_nested_brackets_and_names_the_rep
 def test_the_marker_and_the_kept_copies_are_carried_to_a_new_folder_by_a_local_upgrade():
     from server.updater import localswap
     assert "update_check.json.two-person" in localswap.DATA_FILES and "update_check.json.damaged-*" in localswap.DATA_GLOBS
+
+
+def test_a_deeply_nested_file_reads_as_damaged_with_a_critical_row_and_the_repair(audits):
+    """Review M-1 (5.72.1): a file of nested brackets under the size cap made load() raise RecursionError, so there was no Critical row, no alert
+    and no Repair notice. It reads as damaged like any other file that cannot be trusted."""
+    from server import serve
+    put(DAMAGED["nested"])
+    data = service.load()
+    assert data["settings"]["second_approval"] is True and data["integrity"]["cause"]
+    assert service.status(data, "5.72.1")["check"]["settings_damaged"]["cause"] == data["integrity"]["cause"]
+    row = serve._updates_settings_row()
+    assert row["key"] == "storage.updates_settings" and row["state"] == "critical"
+    assert data["integrity"]["cause"] in row["reading"] and "Repair the updates settings file" in row["what_to_do"]
+    assert service.set_settings(second_approval=True)                         # the repair works on it
+    assert service.load()["integrity"] is None
+
+
+def test_when_the_settings_check_itself_fails_the_health_row_is_critical_not_missing(monkeypatch):
+    """Review M-1: the provider logged an error and added no row, so nothing alerted. A check that cannot run is a Critical row that says so."""
+    from server import serve
+
+    def boom():
+        raise RuntimeError("unexpected")
+    monkeypatch.setattr(serve.update_service, "load", boom)
+    row = serve._updates_settings_row()
+    assert row["key"] == "storage.updates_settings" and row["state"] == "critical"
+    assert "could not be checked" in row["reading"] and "Repair" not in row["reading"] and row["what_to_do"]
+    assert "(" not in row["reading"] and "RuntimeError" not in row["reading"]

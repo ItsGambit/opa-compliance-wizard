@@ -7859,17 +7859,29 @@ def _make_storage_state():
             except Exception as exc:  # noqa: BLE001  never a missing section: a failure row and a hold row, with the cause in the log
                 engine.log_event("ERROR", "scheduler", "backup.rows_failed", "The backup health rows could not be built.", step="provider", err=type(exc).__name__, kind="bug")
                 items = items + ocw_backup.failure_rows()
-            try:
-                dmg = update_service.load().get("integrity")
-                if dmg:
-                    items = items + [{"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
-                                      "reading": "The updates settings file can't be trusted: %s. The two-person rule stays on. New upgrade requests are refused, a schedule set earlier will not start, and no update check runs." % dmg["cause"],
-                                      "what_to_do": "Choose Repair the updates settings file in Settings > Updates. The damaged file is kept beside it, the two-person rule is on, and the other updates settings go back to their defaults. Or restore update_check.json from a backup."}]
-            except Exception as exc:  # noqa: BLE001
-                engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
+            row = _updates_settings_row()
+            if row:
+                items = items + [row]
             return items
         monitor.register_provider("storage", _storage_and_backup_items)
     return state
+
+
+def _updates_settings_row():
+    """The Critical System health row for an updates settings file that cannot be trusted, or for a check that could not run; None when the file is fine.
+    A check that fails is a Critical row too (5.72.1 review M-1: it used to log an error and add no row, so nothing alerted)."""
+    try:
+        dmg = update_service.load().get("integrity")
+        if dmg:
+            return {"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
+                    "reading": "The updates settings file can't be trusted: %s. The two-person rule stays on. New upgrade requests are refused, a schedule set earlier will not start, and no update check runs." % dmg["cause"],
+                    "what_to_do": "Choose Repair the updates settings file in Settings > Updates. The damaged file is kept beside it, the two-person rule is on, and the other updates settings go back to their defaults. Or restore update_check.json from a backup."}
+    except Exception as exc:  # noqa: BLE001
+        engine.log_event("ERROR", "updater", "updater.settings_damaged", "The updates settings file could not be checked.", reason="the check could not run (%s)" % type(exc).__name__)
+        return {"key": "storage.updates_settings", "label": "Updates settings file", "state": "critical",
+                "reading": "The updates settings file could not be checked, so this page can't say whether it is damaged. The two-person rule stays on.",
+                "what_to_do": "Open Settings > Updates to see whether the file is reported as damaged, and read the application log for the cause. Restore update_check.json from a backup if it is."}
+    return None
 
 
 def _storage_state():

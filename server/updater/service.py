@@ -413,6 +413,8 @@ def _read_settings_file():
         stored = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None, "the file is not valid JSON, damaged or cut short"
+    except RecursionError:                      # a file of nested brackets under the size cap: damage like any other, never an exception (5.72.1 review M-1)
+        return None, "the file is nested too deeply to read"
     if not isinstance(stored, dict):
         return None, "the file does not hold a settings object"
     if not isinstance(stored.get("settings"), dict):
